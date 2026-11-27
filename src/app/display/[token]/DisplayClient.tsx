@@ -89,7 +89,10 @@ function TeamTile({
   animate,
   chips,
   quickValues,
+  winRule,
   tookLeadAt,
+  justTookLead,
+  rankChanged,
 }: {
   team: TeamView;
   digits: number;
@@ -100,14 +103,19 @@ function TeamTile({
   animate: boolean;
   chips: Chip[];
   quickValues: number[];
+  winRule: "highest" | "lowest";
   /** The update in which this team became the leader, so that one burst says so. */
   tookLeadAt: number;
+  /** True only in the update where the lead changed hands, so the crown drops once, not on every redraw. */
+  justTookLead: boolean;
+  /** True only in the update where this team's rank moved, so its chip pops once. */
+  rankChanged: boolean;
 }) {
   const on = onTeam(team.color);
   const inline = tier === "compact" || tier === "dense";
   const rank =
     showRank || isLeader ? (
-      <span key={isLeader ? "lead" : team.rank} className={`sc-rank ${isLeader ? "is-leading" : ""} ${animate ? "sc-pop" : ""}`}>
+      <span key={isLeader ? "lead" : team.rank} className={`sc-rank ${isLeader ? "is-leading" : ""} ${animate && rankChanged ? "sc-pop" : ""}`}>
         {isLeader && <Crown fill="currentColor" style={{ width: "1em", height: "1em", marginTop: "-0.12em" }} />}
         {isLeader ? (inline ? "1st" : "Leading!") : ordinal(team.rank)}
       </span>
@@ -124,7 +132,7 @@ function TeamTile({
       style={{ "--team": team.color, "--on-team": on.color, "--tilt": `${tilt}deg` } as CSSProperties}
     >
       {/* Leader: a spinning sunburst panel behind the card. Shape and motion, never colour alone. */}
-      {isLeader && <span aria-hidden className="sc-halo" />}
+      {isLeader && <span aria-hidden className={`sc-halo ${justTookLead ? "is-new" : ""}`} />}
       <div className="sc-card">
         <div className="sc-name-row">
           {inline && rank}
@@ -158,28 +166,30 @@ function TeamTile({
 
         {!inline && <div className="sc-foot">{rank}</div>}
       </div>
-      {isLeader && <ComicCrown className="sc-crown" />}
+      {isLeader && <ComicCrown className={`sc-crown ${justTookLead ? "is-new" : ""}`} />}
 
       {/* The moment: an action word and the change, hung on a corner so it never covers a digit. */}
       <AnimatePresence>
         {chips.map((c) => {
           const rev = Math.floor(c.key / 1000);
-          const act = isLeader && tookLeadAt === rev && c.delta !== 0 ? { kind: "boom" as const, word: "New leader!" } : actionFor(c.delta, quickValues, rev);
+          const act = isLeader && tookLeadAt === rev && c.delta !== 0 ? { kind: "boom" as const, word: "New leader!" } : actionFor(c.delta, quickValues, winRule, rev);
           const soft = act.kind === "oops";
           return (
             <motion.span
               key={c.key}
               className={`sc-moment ${soft ? "is-oops" : ""}`}
-              initial={soft ? { opacity: 0, y: "-14%", scale: 0.9 } : { opacity: 0, scale: 0.2, rotate: -24 }}
+              // Without motion the burst still appears, as a plain fade in place.
+              initial={!animate ? { opacity: 0 } : soft ? { opacity: 0, y: "-14%", scale: 0.9 } : { opacity: 0, scale: 0.2, rotate: -24 }}
               animate={{ opacity: 1, y: "0%", scale: 1, rotate: 0 }}
               exit={{ opacity: 0 }}
-              transition={soft ? { duration: 0.32, ease: "easeOut" } : { type: "spring", stiffness: 520, damping: 17 }}
+              transition={!animate ? { duration: 0.15 } : soft ? { duration: 0.32, ease: "easeOut" } : { type: "spring", stiffness: 520, damping: 17 }}
             >
               <Burst kind={act.kind}>
                 <span className="sc-burst-word" style={act.word.length > 8 ? { fontSize: "0.7em" } : undefined}>
                   {act.word}
                 </span>
-                <span className={`sc-burst-delta ${c.delta < 0 ? "is-neg" : ""}`}>
+                {/* Green when the change helps the team, red when it costs them: in lowest-wins games that flips with the sign. */}
+                <span className={`sc-burst-delta ${(winRule === "lowest" ? c.delta > 0 : c.delta < 0) ? "is-neg" : ""}`}>
                   <Signed value={c.delta} />
                 </span>
               </Burst>
@@ -322,6 +332,17 @@ function Board({
   // Remember the update in which the lead changed hands (adjusting state during render).
   const [lead, setLead] = useState({ id: leader, rev: -1 });
   if (lead.id !== leader) setLead({ id: leader, rev });
+  // Same for ranks: which teams moved, and in which update.
+  const rankKey = teams.map((t) => `${t.id}:${t.rank}`).join(",");
+  const [moved, setMoved] = useState({ key: rankKey, ranks: new Map(teams.map((t) => [t.id, t.rank])), ids: new Set<string>(), rev: -1 });
+  if (moved.key !== rankKey) {
+    setMoved({
+      key: rankKey,
+      ranks: new Map(teams.map((t) => [t.id, t.rank])),
+      ids: new Set(teams.filter((t) => moved.ranks.has(t.id) && moved.ranks.get(t.id) !== t.rank).map((t) => t.id)),
+      rev,
+    });
+  }
   const gap = GAP[tier];
   const entering = new Map(entrances.map((e) => [e.teamId, e]));
   // One jolt of the whole board for each heavy landing.
@@ -374,7 +395,10 @@ function Board({
                     animate={animate}
                     chips={chips.filter((c) => c.teamId === t.id)}
                     quickValues={game.settings.quickValues}
+                    winRule={game.settings.winRule}
                     tookLeadAt={lead.id === t.id ? lead.rev : -1}
+                    justTookLead={lead.id === t.id && lead.rev === rev}
+                    rankChanged={moved.rev === rev && moved.ids.has(t.id)}
                   />
                 </div>
                 {ent && impact !== undefined && (
@@ -516,9 +540,10 @@ export function DisplayClient() {
   const animations = !!game && game.game.settings.animations && !reducedMotion;
   const animate = animations && live;
 
-  // Float a "+10" chip beside each score that just changed live, briefly.
+  // Hang a burst beside each score that just changed live, briefly. It shows even
+  // without animations (as a plain fade), so a still screen still says who scored.
   const chips: Chip[] =
-    animate && rev > expiredRev ? changes.map((c, i) => ({ key: rev * 1000 + i, teamId: c.teamId, delta: c.delta })) : [];
+    live && rev > expiredRev ? changes.map((c, i) => ({ key: rev * 1000 + i, teamId: c.teamId, delta: c.delta })) : [];
   useEffect(() => {
     const timer = setTimeout(() => setExpiredRev(rev), 1700);
     return () => clearTimeout(timer);

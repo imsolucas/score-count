@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 
-type Variant = "primary" | "secondary" | "ghost" | "danger";
+type Variant = "primary" | "secondary" | "ghost" | "danger" | "pressed" | "sky";
 type Size = "sm" | "md" | "lg" | "icon";
 
 /** The comic button: ink outline, solid offset shadow, and a press that collapses the shadow. */
@@ -11,7 +11,11 @@ const POP =
 const VARIANT: Record<Variant, string> = {
   primary: `${POP} bg-accent text-accent-ink hover:bg-sun-300`,
   secondary: `${POP} bg-panel text-text hover:bg-panel-2`,
-  ghost: "border-[3px] border-transparent text-text hover:bg-panel-2",
+  ghost: "border-[3px] border-transparent text-text hover:bg-panel-2 disabled:text-muted disabled:opacity-50",
+  /** A toggle that is on: ink fill, so it reads as held down beside the white buttons. */
+  pressed: `${POP} bg-ink text-paper hover:bg-ink-soft`,
+  /** The one primary action on a yellow bar, where the yellow primary would disappear. */
+  sky: `${POP} bg-sky-500 text-ink hover:bg-sky-300`,
   danger: `${POP} bg-hero-red text-paper hover:brightness-110`,
 };
 const SIZE: Record<Size, string> = {

@@ -424,8 +424,10 @@ input[type="number"] {
   border-radius: 3vmin;
   background: repeating-conic-gradient(from var(--sc-spin), var(--color-sun-400) 0 10deg, white 10deg 20deg);
   transform: rotate(var(--tilt, 0deg));
-  animation: sc-spin 18s linear infinite, sc-halo-in 420ms 200ms both;
+  animation: sc-spin 18s linear infinite;
 }
+/* Entry effects play only in the update where the lead changes hands, never on a plain redraw. */
+.sc-halo.is-new { animation: sc-spin 18s linear infinite, sc-halo-in 420ms 200ms both; }
 @keyframes sc-halo-in { from { scale: 0.86; opacity: 0; } 70% { scale: 1.06; opacity: 1; } }
 .sc-crown {
   position: absolute;
@@ -435,8 +437,8 @@ input[type="number"] {
   top: -11cqh;
   rotate: 16deg;
   filter: drop-shadow(0.35vmin 0.35vmin 0 var(--color-ink));
-  animation: sc-crown-in 460ms 240ms cubic-bezier(0.3, 0.8, 0.4, 1) both;
 }
+.sc-crown.is-new { animation: sc-crown-in 460ms 240ms cubic-bezier(0.3, 0.8, 0.4, 1) both; }
 @keyframes sc-crown-in { from { translate: 0 -160%; rotate: -30deg; scale: 1.6; opacity: 0; } 75% { translate: 0 8%; rotate: 22deg; scale: 1; opacity: 1; } }
 
 /* Tiers */
@@ -571,10 +573,11 @@ input[type="number"] {
 
 /* Still frames: with reduced motion, or the game's animations switch off, nothing loops or spins. */
 @media (prefers-reduced-motion: reduce) {
-  .sc-halo, .sc-crown, .sc-pop, .sc-timer.is-throbbing, .sc-ground.is-win .sc-rays { animation: none; }
+  .sc-halo, .sc-halo.is-new, .sc-crown.is-new, .sc-pop, .sc-timer.is-throbbing, .sc-ground.is-win .sc-rays { animation: none; }
 }
 [data-anim="off"] .sc-halo,
-[data-anim="off"] .sc-crown,
+[data-anim="off"] .sc-halo.is-new,
+[data-anim="off"] .sc-crown.is-new,
 [data-anim="off"] .sc-pop,
 [data-anim="off"] .sc-timer.is-throbbing,
 [data-anim="off"] .sc-ground.is-win .sc-rays { animation: none; }

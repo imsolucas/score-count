@@ -155,13 +155,13 @@ function ControlPanel() {
             </p>
           </div>
 
-          <Button variant="primary" onClick={() => setModal("connect")}>
+          <Button variant="sky" onClick={() => setModal("connect")}>
             <QrCode size={16} /> Connect
           </Button>
           <Button
+            variant={leaderboard ? "pressed" : "secondary"}
             aria-pressed={leaderboard}
             title="Switch the big screen between team cards and the ranked leaderboard"
-            className={leaderboard ? "bg-ink text-paper hover:bg-ink" : ""}
             onClick={() => send({ type: "setDisplayView", view: leaderboard ? "board" : "leaderboard" })}
           >
             <ListOrdered size={16} /> {leaderboard ? "Showing leaderboard" : "Leaderboard"}

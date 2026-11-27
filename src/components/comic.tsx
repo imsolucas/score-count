@@ -106,15 +106,27 @@ const GAIN_WORDS: Record<Exclude<BurstKind, "oops">, string[]> = {
 const LOSS_WORDS = ["Oops!", "Uh-oh!", "Whoops!"];
 
 /**
- * Which burst a score change gets. It is sized against the organiser's own
- * quick amounts, never fixed numbers: up to the smallest quick add is a ZAP,
- * up to the largest is a POW, anything bigger is a BOOM. A deduction is always
- * a soft OOPS. `pick` rotates through the words so a run of gains does not repeat one.
+ * Which burst a score change gets. A change that helps the team (a gain, or a
+ * deduction when the lowest score wins) gets an action word sized against the
+ * organiser's own quick amounts in that direction, never fixed numbers: up to
+ * the smallest is a ZAP, up to the largest is a POW, anything bigger is a BOOM.
+ * A change that costs the team is always a soft OOPS. `pick` rotates through
+ * the words so a run of changes does not repeat one.
  */
-export function actionFor(delta: number, quickValues: number[], pick: number): { kind: BurstKind; word: string } {
-  if (delta < 0) return { kind: "oops", word: LOSS_WORDS[pick % LOSS_WORDS.length] };
-  const adds = quickValues.filter((v) => v > 0).sort((a, b) => a - b);
-  const kind = adds.length === 0 ? "pow" : delta <= adds[0] ? "zap" : delta <= adds[adds.length - 1] ? "pow" : "boom";
+export function actionFor(
+  delta: number,
+  quickValues: number[],
+  winRule: "highest" | "lowest",
+  pick: number,
+): { kind: BurstKind; word: string } {
+  const helps = winRule === "lowest" ? delta < 0 : delta > 0;
+  if (!helps) return { kind: "oops", word: LOSS_WORDS[pick % LOSS_WORDS.length] };
+  const size = Math.abs(delta);
+  const adds = quickValues
+    .filter((v) => Math.sign(v) === Math.sign(delta))
+    .map(Math.abs)
+    .sort((a, b) => a - b);
+  const kind = adds.length === 0 ? "pow" : size <= adds[0] ? "zap" : size <= adds[adds.length - 1] ? "pow" : "boom";
   return { kind, word: GAIN_WORDS[kind][pick % 3] };
 }
 
