@@ -10,11 +10,14 @@ export function TeamCard({
   team,
   settings,
   isLeader,
+  placeLabel,
   onAdjust,
 }: {
   team: TeamView;
   settings: GameSettings;
   isLeader: boolean;
+  /** Shown instead of the place while places mean nothing yet (everyone level). */
+  placeLabel?: string;
   onAdjust: (delta: number, note?: string) => void;
 }) {
   const [amount, setAmount] = useState("");
@@ -48,7 +51,7 @@ export function TeamCard({
               className={`mt-1 inline-flex items-center gap-1 text-xs font-extrabold ${isLeader ? "rounded-full border-2 border-ink bg-accent px-2 py-px text-ink" : "text-muted"}`}
             >
               {isLeader && <Crown size={12} fill="currentColor" />}
-              {ordinal(team.rank)}
+              {placeLabel ?? ordinal(team.rank)}
               {isLeader ? " · leading" : ""}
             </p>
           </div>

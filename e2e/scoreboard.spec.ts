@@ -144,7 +144,13 @@ test("the audience display shows the scoreboard and has no controls", async () =
   // Loading the page is not an entrance: nothing animates in.
   await expect(tv.locator("[data-entering]")).toHaveCount(0);
   await expect(tv.getByText(/Round \d/)).toHaveCount(0);
-  // Only the fullscreen toggle is interactive.
+  // Before anyone has scored, nobody is "1st": places only appear once scores differ.
+  await expect(tv.locator(".sc-rank")).toHaveCount(0);
+  await expect(card("Red Rockets")).toContainText("No points yet");
+  // Browsers need one click before a page may play sound, so the screen offers it.
+  await tv.getByTestId("enable-sound").click();
+  await expect(tv.getByTestId("enable-sound")).toHaveCount(0);
+  // After that, only the fullscreen toggle is interactive.
   await expect(tv.getByRole("button")).toHaveCount(1);
   await expect(tv.getByRole("link")).toHaveCount(0);
   await expect(op.getByTestId("connection-status")).toContainText(/\d display/, { timeout: 20_000 });
@@ -154,6 +160,9 @@ test("quick, custom and rapid score changes reach the display", async () => {
   await op.getByRole("button", { name: "Add 5 to Red Rockets" }).click();
   await expect(opScore("Red Rockets")).toHaveText("5");
   await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "5");
+  // First points: a score-up sound, and the new leader gets a fanfare.
+  await expect(tv.getByTestId("display")).toHaveAttribute("data-sound", /^leader:5#/);
+  await expect(card("Team 2")).toContainText("2nd");
 
   await op.getByLabel("Custom amount for Team 2").fill("37");
   await op.getByLabel("Note for this adjustment").fill("bonus points");
@@ -163,6 +172,7 @@ test("quick, custom and rapid score changes reach the display", async () => {
 
   await op.getByRole("button", { name: "Deduct 1 from Red Rockets" }).click();
   await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "4");
+  await expect(tv.getByTestId("display")).toHaveAttribute("data-sound", /^down:-1#/);
 
   const plusOne = op.getByRole("button", { name: "Add 1 to Late Llamas" });
   for (let i = 0; i < 15; i++) await plusOne.click({ delay: 5 });
@@ -356,6 +366,7 @@ test("finishing shows the winner and saves it to history", async () => {
   await expect(op.getByRole("heading", { name: "Blue Bears" })).toBeVisible();
   await expect(tv.getByTestId("display-results")).toContainText("Winner");
   await expect(tv.getByTestId("display-results")).toContainText("Blue Bears");
+  await expect(tv.getByTestId("display")).toHaveAttribute("data-sound", /^winner#/);
   await expect(phone.getByText("Nothing to score yet")).toBeVisible({ timeout: 15_000 });
 
   await op.getByRole("link", { name: "View full results" }).click();

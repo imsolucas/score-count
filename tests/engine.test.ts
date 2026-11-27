@@ -231,6 +231,7 @@ describe("display controls and settings", () => {
       showRanks: true,
       animations: true,
       showTimer: true,
+      sound: true,
     });
   });
 

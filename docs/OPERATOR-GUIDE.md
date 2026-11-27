@@ -9,7 +9,7 @@ For the person keeping score on the day. No technical knowledge needed.
 3. Press **Connect** at the top of the control panel. It shows two QR codes:
    - **Big screen:** scan it with the TV's device, or open the link there. If the TV is plugged into this laptop, press **Open display window** and drag that window onto the TV.
    - **Phone remote:** press **Show QR code** and let a helper scan it if you want someone else to add points too.
-4. On the TV, press **F** (or double-click) to go fullscreen.
+4. On the TV, press **F** (or double-click) to go fullscreen, and click **Tap for sound** once. Browsers won't play sound until someone clicks the page.
 5. The top-left of the control panel should now say **1 display**.
 
 Every device needs internet the whole time. If the venue Wi-Fi is weak, connect them to a phone hotspot.

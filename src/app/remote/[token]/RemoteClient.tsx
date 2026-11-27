@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { Redo2, Smartphone, Undo2, Wifi, WifiOff } from "lucide-react";
 import { useLiveGame } from "@/lib/client/useLiveGame";
-import { leaderId } from "@/lib/shared/ranking";
+import { leaderId, placesMeaningful } from "@/lib/shared/ranking";
 import { TeamCard } from "@/app/control/TeamCard";
 import { Button, ConfirmDialog } from "@/components/ui";
 
@@ -66,7 +66,8 @@ export function RemoteClient() {
 
       <main className="grid flex-1 content-start gap-3 p-3 pb-24" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 17rem), 1fr))" }}>
         {teams.map((t) => (
-          <TeamCard key={t.id} team={t} settings={game.settings} isLeader={leader === t.id} onAdjust={(d, note) => adjust(t.id, t.name, d, note)} />
+          <TeamCard
+              placeLabel={levelLabel(teams)} key={t.id} team={t} settings={game.settings} isLeader={leader === t.id} onAdjust={(d, note) => adjust(t.id, t.name, d, note)} />
         ))}
       </main>
 
@@ -89,4 +90,10 @@ export function RemoteClient() {
       />
     </div>
   );
+}
+
+/** While every team is level there are no places, so say why instead of "1st" for everyone. */
+function levelLabel(teams: { score: number }[]): string | undefined {
+  if (placesMeaningful(teams)) return undefined;
+  return teams.every((t) => t.score === 0) ? "No points yet" : "All level";
 }

@@ -3,15 +3,16 @@
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Crown, Maximize, Timer, WifiOff } from "lucide-react";
+import { Crown, Maximize, Timer, Volume2, WifiOff } from "lucide-react";
 import { ordinal } from "@/lib/client/api";
 import { useDisplay, type Entrance } from "@/lib/client/useDisplay";
-import { formatClock, leaderId } from "@/lib/shared/ranking";
+import { formatClock, leaderId, placesMeaningful } from "@/lib/shared/ranking";
 import type { Snapshot, TeamView, TimerState } from "@/lib/shared/types";
 import { actionFor, Burst, ComicCrown, ComicGround, onTeam } from "@/components/comic";
 import { Confetti } from "@/components/Confetti";
 import { SlotNumber } from "@/components/SlotNumber";
 import { useTimerMs } from "@/components/TimerClock";
+import { onSoundState, playNewLeader, playScoreDown, playScoreUp, playWinner, rollMs, soundReady, unlockSound } from "@/lib/client/sound";
 
 type Chip = { key: number; teamId: string; delta: number };
 
@@ -286,7 +287,7 @@ function Leaderboard({ snap, animate, clockOffset }: { snap: Snapshot; animate: 
             >
               {/* How far each team has come, as a strip along the bottom edge. */}
               <span aria-hidden className="sc-row-bar" style={{ "--p": Math.max(0.015, (t.score - lo) / span) } as CSSProperties} />
-              <span className="sc-row-rank">{t.rank}</span>
+              <span className="sc-row-rank">{placesMeaningful(teams) ? t.rank : "–"}</span>
               {t.logoV && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={`/api/logo/${t.id}?v=${t.logoV}`} alt="" className="sc-row-logo" />
@@ -391,7 +392,7 @@ function Board({
                     tier={tier}
                     tilt={tier === "hero" || tier === "standard" ? (i % 2 ? 0.75 : -0.75) : 0}
                     isLeader={leader === t.id}
-                    showRank={game.settings.showRanks}
+                    showRank={game.settings.showRanks && placesMeaningful(teams)}
                     animate={animate}
                     chips={chips.filter((c) => c.teamId === t.id)}
                     quickValues={game.settings.quickValues}
@@ -561,6 +562,63 @@ export function DisplayClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- entrances only change together with entranceRev
   }, [entranceRev]);
 
+  // Sound. Browsers only allow it after someone clicks or presses a key on the
+  // page, so the screen offers a button until then.
+  const soundOn = !!game && game.game.settings.sound;
+  const [soundAllowed, setSoundAllowed] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const sync = (ready: boolean) => setSoundAllowed(ready);
+    const off = onSoundState(sync);
+    const unlock = () => void unlockSound().then(sync);
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("keydown", unlock);
+    const first = setTimeout(() => sync(soundReady()), 0);
+    return () => {
+      off();
+      clearTimeout(first);
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, []);
+
+  // Play for live changes only: never on first load, a reload or catching up after a dropout.
+  const heard = useRef<{ gameId: string | null; status: string | null; leader: string | null }>({ gameId: null, status: null, leader: null });
+  useEffect(() => {
+    if (!game) return;
+    const before = heard.current;
+    const leaderNow = game.game.settings.showLeader ? leaderId(game.teams, game.game.settings.winRule) : null;
+    heard.current = { gameId: game.game.id, status: game.game.status, leader: leaderNow };
+    if (!soundOn || !live || before.gameId !== game.game.id) return;
+    const mark = (what: string) => {
+      if (mainRef.current) mainRef.current.dataset.sound = `${what}#${rev}`;
+    };
+    if (game.game.status === "finished") {
+      if (before.status === "live") {
+        playWinner();
+        mark("winner");
+      }
+      return;
+    }
+    if (changes.length === 0) return;
+    // Several teams can change in one update; one sound for the biggest change keeps it clean.
+    const biggest = changes.reduce((a, b) => (Math.abs(b.delta) > Math.abs(a.delta) ? b : a));
+    const team = game.teams.find((t) => t.id === biggest.teamId);
+    const digits = team ? String(Math.abs(team.score)).length : 1;
+    if (biggest.delta > 0) {
+      playScoreUp(biggest.delta, rollMs(biggest.delta, digits));
+      mark(`up:${biggest.delta}`);
+    } else {
+      playScoreDown(biggest.delta);
+      mark(`down:${biggest.delta}`);
+    }
+    if (leaderNow && leaderNow !== before.leader) {
+      playNewLeader(rollMs(biggest.delta, digits) + 550);
+      mark(`leader:${biggest.delta}`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per accepted update
+  }, [rev]);
+
   // Keep the screen awake and hide the pointer while nobody touches it.
   useEffect(() => {
     let lock: { release: () => Promise<void> } | null = null;
@@ -618,6 +676,7 @@ export function DisplayClient() {
 
   return (
     <main
+      ref={mainRef}
       className={`sc-display fixed inset-0 select-none overflow-hidden ${idle ? "cursor-none" : ""}`}
       data-testid="display"
       data-connection={connection}
@@ -636,6 +695,17 @@ export function DisplayClient() {
         >
           <WifiOff style={{ width: "2.4vh", height: "2.4vh" }} /> Connection lost · showing last scores · reconnecting
         </div>
+      )}
+
+      {soundOn && !soundAllowed && (
+        <button
+          type="button"
+          data-testid="enable-sound"
+          onClick={() => void unlockSound().then(setSoundAllowed)}
+          className="absolute bottom-4 left-4 z-20 flex items-center gap-2 rounded-full border-[3px] border-ink bg-accent px-4 py-2 text-sm font-extrabold text-ink shadow-pop-sm"
+        >
+          <Volume2 size={16} /> Tap for sound
+        </button>
       )}
 
       <button

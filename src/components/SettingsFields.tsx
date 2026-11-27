@@ -64,6 +64,12 @@ export function SettingsFields({ value, onChange }: { value: GameSettings; onCha
         <Toggle label="Highlight the leader" hint="Turn off to keep the audience in suspense." checked={value.showLeader} onChange={(v) => set("showLeader", v)} />
         <Toggle label="Show rankings" hint="1st, 2nd, 3rd badges on the audience display." checked={value.showRanks} onChange={(v) => set("showRanks", v)} />
         <Toggle label="Animations" hint="Slot-machine score roll and winner celebration." checked={value.animations} onChange={(v) => set("animations", v)} />
+        <Toggle
+          label="Sound on the big screen"
+          hint="Reel ticks and a chime when points go up, a bonk when they go down, a fanfare for a new leader and the winner."
+          checked={value.sound}
+          onChange={(v) => set("sound", v)}
+        />
         <Toggle label="Show timer on display" hint="Countdown or stopwatch, controlled from the operator panel." checked={value.showTimer} onChange={(v) => set("showTimer", v)} />
       </div>
     </div>

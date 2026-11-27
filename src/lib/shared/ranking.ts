@@ -19,6 +19,14 @@ export function rankTeams<T extends Rankable>(teams: T[], winRule: "highest" | "
   return ranks;
 }
 
+/**
+ * Places only mean something once scores differ. Before anyone scores (or while
+ * everyone is level) every team would be "1st", so screens show no places.
+ */
+export function placesMeaningful(teams: { score: number }[]): boolean {
+  return teams.some((t) => t.score !== teams[0]?.score);
+}
+
 export function computeResult<T extends Rankable>(teams: T[], winRule: "highest" | "lowest"): GameResult {
   const ranks = rankTeams(teams, winRule);
   const top = teams.filter((t) => ranks.get(t.id) === 1).map((t) => t.id);

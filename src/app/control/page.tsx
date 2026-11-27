@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { formatDateTime, ordinal, signed } from "@/lib/client/api";
 import { useLiveGame } from "@/lib/client/useLiveGame";
-import { leaderId } from "@/lib/shared/ranking";
+import { leaderId, placesMeaningful } from "@/lib/shared/ranking";
 import type { OperatorSnapshot } from "@/lib/shared/types";
 import { OperatorShell } from "@/components/OperatorShell";
 import { TimerClock } from "@/components/TimerClock";
@@ -216,6 +216,7 @@ function ControlPanel() {
         <div className="grid flex-1 content-start gap-4" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 17rem), 1fr))" }}>
           {teams.map((t) => (
             <TeamCard
+              placeLabel={levelLabel(teams)}
               key={t.id}
               team={t}
               settings={game.settings}
@@ -292,4 +293,10 @@ export default function ControlPage() {
       <ControlPanel />
     </OperatorShell>
   );
+}
+
+/** While every team is level there are no places, so say why instead of "1st" for everyone. */
+function levelLabel(teams: { score: number }[]): string | undefined {
+  if (placesMeaningful(teams)) return undefined;
+  return teams.every((t) => t.score === 0) ? "No points yet" : "All level";
 }

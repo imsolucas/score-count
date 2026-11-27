@@ -46,6 +46,8 @@ const settingFields = {
   showRanks: z.boolean(),
   animations: z.boolean(),
   showTimer: z.boolean(),
+  /** Sound effects on the big screen. */
+  sound: z.boolean(),
 };
 
 export const gameSettingsSchema = z.object({
@@ -57,6 +59,7 @@ export const gameSettingsSchema = z.object({
   showRanks: settingFields.showRanks.default(true),
   animations: settingFields.animations.default(true),
   showTimer: settingFields.showTimer.default(false),
+  sound: settingFields.sound.default(true),
 });
 /** A change to some settings. Built without defaults so absent keys stay untouched. */
 export const settingsPatchSchema = z.object(settingFields).partial();
