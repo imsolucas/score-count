@@ -12,7 +12,7 @@ import { actionFor, Burst, ComicCrown, ComicGround, onTeam } from "@/components/
 import { Confetti } from "@/components/Confetti";
 import { SlotNumber } from "@/components/SlotNumber";
 import { useTimerMs } from "@/components/TimerClock";
-import { onSoundState, playNewLeader, playScoreDown, playScoreUp, playWinner, rollMs, soundReady, unlockSound } from "@/lib/client/sound";
+import { onSoundState, playEntrance, playNewLeader, playScoreDown, playScoreUp, playWinner, rollMs, soundReady, unlockSound } from "@/lib/client/sound";
 
 type Chip = { key: number; teamId: string; delta: number };
 
@@ -618,6 +618,18 @@ export function DisplayClient() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per accepted update
   }, [rev]);
+
+  // Each team's entrance has its own sound, timed to its animation. Entrances only
+  // happen for live changes (a new scoreboard, a team added, or a replay).
+  useEffect(() => {
+    if (entranceRev === 0 || !soundOn || activeEntrances.length === 0) return;
+    // Quieter when many teams arrive together, so the room is not flattened.
+    const volume = activeEntrances.length > 6 ? 0.55 : activeEntrances.length > 3 ? 0.75 : 1;
+    let played = 0;
+    for (const e of activeEntrances) if (playEntrance(e.effect, e.delayMs, volume)) played++;
+    if (played > 0 && mainRef.current) mainRef.current.dataset.sound = `entrance:${played}#${entranceRev}`;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per set of entrances
+  }, [entranceRev]);
 
   // Keep the screen awake and hide the pointer while nobody touches it.
   useEffect(() => {

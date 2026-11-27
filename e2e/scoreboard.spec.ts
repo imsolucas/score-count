@@ -98,6 +98,8 @@ test("create a scoreboard with custom teams", async () => {
   await expect(names).toHaveCount(3);
   await names.nth(0).fill("Red Rockets");
   await op.getByLabel("Entrance effect for Red Rockets").selectOption("smash");
+  // Each effect can be previewed by ear before starting.
+  await op.getByRole("button", { name: "Hear the entrance sound for Red Rockets" }).click();
   await op.getByRole("button", { name: "Add team" }).click();
   await names.nth(3).fill("Late Llamas");
   await op.getByRole("button", { name: "Remove Team 3" }).click();
@@ -293,8 +295,9 @@ test("a team added live makes an entrance and lands in its slot", async () => {
   await op.getByRole("button", { name: "Save teams" }).click();
   await expect(op.getByTestId("team-card")).toHaveCount(4);
 
-  // Only the new team animates in; the others stay put.
+  // Only the new team animates in, with its own sound; the others stay put.
   await expect(tv.locator('[data-entering="hero-landing"]')).toHaveCount(1);
+  await expect(tv.getByTestId("display")).toHaveAttribute("data-sound", /^entrance:1#/);
   await expect(tv.locator("[data-entering]")).toHaveCount(1);
   await expectTilesAtRest(4);
   await expect(tvScore("Blue Bears")).toHaveAttribute("data-value", "37");
@@ -314,6 +317,8 @@ test("replaying entrances brings every team in and all effects end cleanly", asy
   await op.getByRole("button", { name: "Replay team entrances" }).click();
   await expect(tv.locator("[data-entering]")).toHaveCount(8);
   for (const effect of effects) await expect(tv.locator(`[data-entering="${effect}"]`)).toHaveCount(1);
+  // Every one of the eight effects has a sound, and all of them played.
+  await expect(tv.getByTestId("display")).toHaveAttribute("data-sound", /^entrance:8#/);
   await expectTilesAtRest(8);
 
   // Twelve to thirteen teams switches the board to ranked order; the newcomer still lands inside.

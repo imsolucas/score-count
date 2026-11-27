@@ -28,7 +28,8 @@ function audio(): AudioContext | null {
     limiter.ratio.value = 8;
     out.connect(limiter);
     limiter.connect(ctx.destination);
-    noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.25), ctx.sampleRate);
+    // Two seconds of noise, looped, is enough for the longest whoosh.
+    noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 2), ctx.sampleRate);
     const data = noise.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
   }
@@ -125,7 +126,7 @@ function tick(at: number, gain = 0.35): AudioBufferSourceNode {
   src.connect(band);
   band.connect(g);
   g.connect(out!);
-  src.start(at, Math.random() * 0.2, 0.03);
+  src.start(at, Math.random() * 1.9, 0.03);
   return src;
 }
 
@@ -226,4 +227,154 @@ export function playWinner(): void {
     tone({ freq: f, at: now + 1.95, dur: 1.4, type: "sawtooth", gain: 0.06, lowpass: 2200, vibrato: 3 });
     tone({ freq: f, at: now + 1.95, dur: 1.4, type: "triangle", gain: 0.07 });
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Team entrances: one sound per effect, timed to its animation        */
+/* ------------------------------------------------------------------ */
+
+type SweepOptions = {
+  at: number;
+  dur: number;
+  /** Filter frequency at the start, peak (optional, at `peakAt` of the way) and end. */
+  from: number;
+  peak?: number;
+  peakAt?: number;
+  to: number;
+  q?: number;
+  gain?: number;
+  filter?: BiquadFilterType;
+  /** Wobble the filter, for wind. */
+  swirl?: number;
+};
+
+/** Filtered noise whose pitch moves: whooshes, wind, rocket roar. */
+function sweep({ at, dur, from, peak, peakAt = 0.5, to, q = 1.2, gain = 0.3, filter = "bandpass", swirl }: SweepOptions) {
+  const c = ctx!;
+  const src = c.createBufferSource();
+  src.buffer = noise;
+  src.loop = true;
+  const f = c.createBiquadFilter();
+  f.type = filter;
+  f.Q.value = q;
+  f.frequency.setValueAtTime(from, at);
+  if (peak) {
+    f.frequency.exponentialRampToValueAtTime(peak, at + dur * peakAt);
+    f.frequency.exponentialRampToValueAtTime(to, at + dur);
+  } else {
+    f.frequency.exponentialRampToValueAtTime(to, at + dur);
+  }
+  if (swirl) {
+    const lfo = c.createOscillator();
+    const depth = c.createGain();
+    lfo.frequency.value = swirl;
+    depth.gain.value = from * 0.6;
+    lfo.connect(depth);
+    depth.connect(f.frequency);
+    lfo.start(at);
+    lfo.stop(at + dur + 0.05);
+  }
+  const g = c.createGain();
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(gain, at + dur * 0.55);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  src.connect(f);
+  f.connect(g);
+  g.connect(out!);
+  src.start(at, Math.random() * 1.5);
+  src.stop(at + dur + 0.05);
+}
+
+/** A heavy landing: a low thump, a burst of rubble and a short rumble. */
+function boom(at: number, size: number, gain: number) {
+  tone({ freq: 95, at, dur: 0.35 + 0.35 * size, type: "sine", gain: 0.55 * gain, slideTo: 32 });
+  tone({ freq: 190, at, dur: 0.12, type: "triangle", gain: 0.25 * gain, slideTo: 60 });
+  sweep({ at, dur: 0.25 + 0.5 * size, from: 1800, to: 120, filter: "lowpass", q: 0.7, gain: 0.45 * gain });
+  if (size > 0.6) sweep({ at: at + 0.05, dur: 0.9 * size, from: 220, to: 60, filter: "lowpass", q: 0.5, gain: 0.25 * gain });
+}
+
+/**
+ * Plays the sound for one team's entrance, starting `delayMs` from now so it
+ * lines up with that team's animation. `volume` is lowered when many teams
+ * arrive together.
+ */
+export function playEntrance(effect: string, delayMs = 0, volume = 1): boolean {
+  const c = audio();
+  if (!c || c.state !== "running") return false;
+  const t = c.currentTime + 0.03 + delayMs / 1000;
+  const v = volume;
+  switch (effect) {
+    case "hero-landing": {
+      // Falls with a whistle, lands hard at 0.5 s.
+      tone({ freq: 1900, at: t, dur: 0.48, type: "sine", gain: 0.12 * v, slideTo: 420 });
+      sweep({ at: t, dur: 0.48, from: 900, to: 2600, gain: 0.12 * v });
+      boom(t + 0.495, 0.7, v);
+      break;
+    }
+    case "fly-in": {
+      // Swoops in on an arc and settles at 0.7 s.
+      sweep({ at: t, dur: 0.75, from: 500, peak: 2800, peakAt: 0.7, to: 700, q: 1.6, gain: 0.32 * v });
+      tone({ freq: 700, at: t + 0.1, dur: 0.6, type: "sine", gain: 0.05 * v, slideTo: 1400 });
+      tone({ freq: 160, at: t + 0.71, dur: 0.18, type: "sine", gain: 0.25 * v, slideTo: 70 });
+      break;
+    }
+    case "smash": {
+      // Leaps up, hangs, then slams down at 0.88 s and shakes the board.
+      sweep({ at: t, dur: 0.5, from: 300, to: 3000, filter: "highpass", q: 0.8, gain: 0.25 * v });
+      tone({ freq: 180, at: t, dur: 0.5, type: "triangle", gain: 0.12 * v, slideTo: 620 });
+      sweep({ at: t + 0.65, dur: 0.23, from: 3000, to: 400, gain: 0.25 * v });
+      boom(t + 0.884, 1, 1.15 * v);
+      break;
+    }
+    case "rocket": {
+      // Roars up from below and pops into place at 0.6 s.
+      sweep({ at: t, dur: 0.62, from: 250, to: 3500, filter: "lowpass", q: 0.9, gain: 0.4 * v });
+      tone({ freq: 70, at: t, dur: 0.62, type: "sawtooth", gain: 0.12 * v, slideTo: 260, lowpass: 600 });
+      for (let i = 0; i < 6; i++) tick(t + 0.03 + i * 0.07, 0.15 * v);
+      tone({ freq: 900, at: t + 0.6, dur: 0.12, type: "square", gain: 0.1 * v, slideTo: 1800, lowpass: 4000 });
+      sweep({ at: t + 0.6, dur: 0.35, from: 3000, to: 600, gain: 0.12 * v });
+      break;
+    }
+    case "teleport": {
+      // Shimmers in with a warble and a sparkle at 0.73 s.
+      const o = tone({ freq: 300, at: t, dur: 0.72, type: "sine", gain: 0.16 * v, slideTo: 2400 });
+      const trem = c.createOscillator();
+      const depth = c.createGain();
+      trem.frequency.value = 28;
+      depth.gain.value = 120;
+      trem.connect(depth);
+      depth.connect(o.frequency);
+      trem.start(t);
+      trem.stop(t + 0.75);
+      tone({ freq: 2400, at: t + 0.1, dur: 0.6, type: "triangle", gain: 0.05 * v, slideTo: 600 });
+      [2093, 2637, 3136, 4186].forEach((f, i) => tone({ freq: f, at: t + 0.73 + i * 0.045, dur: 0.22, type: "sine", gain: 0.1 * v }));
+      break;
+    }
+    case "tornado": {
+      // Spins up in a swirl of wind and stops at 0.83 s.
+      sweep({ at: t, dur: 0.9, from: 400, peak: 1800, peakAt: 0.85, to: 500, q: 3, gain: 0.35 * v, swirl: 7 });
+      tone({ freq: 380, at: t, dur: 0.85, type: "sine", gain: 0.07 * v, slideTo: 1300, vibrato: 90 });
+      tone({ freq: 220, at: t + 0.83, dur: 0.15, type: "triangle", gain: 0.15 * v, slideTo: 110 });
+      break;
+    }
+    case "dash": {
+      // Zips past and skids to a stop at 0.44 s.
+      sweep({ at: t, dur: 0.32, from: 6000, to: 900, filter: "highpass", q: 0.7, gain: 0.35 * v });
+      tone({ freq: 1500, at: t, dur: 0.32, type: "sine", gain: 0.08 * v, slideTo: 450 });
+      tone({ freq: 1250, at: t + 0.4, dur: 0.32, type: "square", gain: 0.06 * v, slideTo: 980, vibrato: 60, lowpass: 3000 });
+      sweep({ at: t + 0.4, dur: 0.3, from: 2500, to: 1200, q: 4, gain: 0.12 * v });
+      break;
+    }
+    case "punch": {
+      // Rushes at the camera and lands a punch at 0.5 s.
+      sweep({ at: t, dur: 0.48, from: 200, to: 2200, filter: "lowpass", q: 1, gain: 0.3 * v });
+      tone({ freq: 170, at: t + 0.495, dur: 0.22, type: "sine", gain: 0.5 * v, slideTo: 48 });
+      sweep({ at: t + 0.495, dur: 0.09, from: 5000, to: 1500, filter: "highpass", q: 0.5, gain: 0.45 * v });
+      tick(t + 0.495, 0.5 * v);
+      break;
+    }
+    default:
+      return false;
+  }
+  return true;
 }

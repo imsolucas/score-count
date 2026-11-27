@@ -2,8 +2,9 @@
 
 import { useRef, useState } from "react";
 import { Reorder, useDragControls } from "motion/react";
-import { GripVertical, ImagePlus, Plus, Trash2, X } from "lucide-react";
-import { ENTRANCES, LIMITS, TEAM_COLORS, type EntranceId } from "@/lib/shared/types";
+import { GripVertical, ImagePlus, Plus, Trash2, Volume2, X } from "lucide-react";
+import { ENTRANCES, LIMITS, TEAM_COLORS, resolveEntrance, type EntranceId } from "@/lib/shared/types";
+import { playEntrance, unlockSound } from "@/lib/client/sound";
 import { Button, Input } from "./ui";
 
 export type EditableTeam = {
@@ -130,6 +131,19 @@ function Row({
             </option>
           ))}
         </select>
+      )}
+      {allowEntrance && (
+        <Button
+          variant="ghost"
+          className="w-11 px-0"
+          aria-label={`Hear the entrance sound for ${team.name || "team"}`}
+          title="Hear this entrance sound"
+          onClick={async () => {
+            if (await unlockSound()) playEntrance(resolveEntrance(team.entrance ?? "random", team.key));
+          }}
+        >
+          <Volume2 size={18} />
+        </Button>
       )}
       {allowLogo && (
         <>

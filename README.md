@@ -21,7 +21,7 @@ New to the app? Read the one-page [operator guide](docs/OPERATOR-GUIDE.md).
 | Phone remote | Anyone with the remote link can add, deduct and undo; they cannot reach teams, settings, history or backups |
 | Leaderboard | One button switches the big screen to a ranked list from first to last, and back |
 | Entrances | Teams arrive on the big screen with an effect: hero landing, fly down, giant smash, rocket launch, teleport, tornado, speed dash or power punch. Chosen per team, or left to surprise |
-| Sound | Made in the browser, no audio files: reel ticks and a chime when points go up, a bonk or sad trombone when they go down, a fanfare for a new leader and for the winner. Plays on the big screen after one click there; switch it off per scoreboard |
+| Sound | Made in the browser, no audio files: reel ticks and a chime when points go up, a bonk or sad trombone when they go down, a fanfare for a new leader and for the winner, and a sound for each entrance effect (falling whistle and crash, whoosh, leap and slam, rocket roar, sci-fi shimmer, wind, zip and skid, punch). Preview each one with the speaker button next to the entrance drop-down. Plays on the big screen after one click there; switch it off per scoreboard |
 | Timer | Countdown or stopwatch, shown on the big screen when switched on |
 | Display | Layout adapts to team count and screen shape, slot-machine score roll, change chips, leader highlight, winner or draw screen with confetti |
 | Connection | Operator sees connection state and how many screens are connected; every device recovers on its own after a dropout |
