@@ -374,8 +374,10 @@ function Board({
                 transition={{ type: "spring", stiffness: 260, damping: 30 }}
                 className="relative"
                 style={{
-                  width: `calc((100% - ${cols - 1} * ${gap}) / ${cols})`,
-                  height: `calc((100% - ${rows - 1} * ${gap}) / ${rows})`,
+                  // One pixel of slack: Firefox can round the cards and gaps to a hair wider
+                  // than the row, which wraps every card onto its own line and off the screen.
+                  width: `calc((100% - ${cols - 1} * ${gap}) / ${cols} - 1px)`,
+                  height: `calc((100% - ${rows - 1} * ${gap}) / ${rows} - 1px)`,
                   zIndex: ent ? 2 : leader === t.id ? 1 : undefined,
                 }}
               >
@@ -597,7 +599,7 @@ export function DisplayClient() {
     };
     if (game.game.status === "finished") {
       if (before.status === "live") {
-        playWinner();
+        playWinner(game.game.result?.kind === "draw");
         mark("winner");
       }
       return;

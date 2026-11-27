@@ -205,28 +205,118 @@ export function playNewLeader(at = 0): void {
   });
 }
 
-/** The scoreboard is finished: a short fanfare. */
-export function playWinner(): void {
+/** A crash cymbal: bright noise with a long fade. */
+function cymbal(at: number, gain: number) {
+  const c = ctx!;
+  const src = c.createBufferSource();
+  src.buffer = noise;
+  src.loop = true;
+  const hp = c.createBiquadFilter();
+  hp.type = "highpass";
+  hp.frequency.value = 5000;
+  const g = c.createGain();
+  g.gain.setValueAtTime(gain, at);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + 1.8);
+  src.connect(hp);
+  hp.connect(g);
+  g.connect(out!);
+  src.start(at, Math.random());
+  src.stop(at + 1.9);
+}
+
+/** A crowd clapping and cheering, built from short noise bursts. */
+function applause(at: number, dur: number, gain: number) {
+  const c = ctx!;
+  // The murmur of a crowd underneath.
+  const bed = c.createBufferSource();
+  bed.buffer = noise;
+  bed.loop = true;
+  const lp = c.createBiquadFilter();
+  lp.type = "bandpass";
+  lp.frequency.value = 900;
+  lp.Q.value = 0.6;
+  const g = c.createGain();
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.exponentialRampToValueAtTime(gain * 0.35, at + 0.3);
+  g.gain.setValueAtTime(gain * 0.35, at + dur * 0.6);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  bed.connect(lp);
+  lp.connect(g);
+  g.connect(out!);
+  bed.start(at, Math.random());
+  bed.stop(at + dur + 0.05);
+  // Individual claps, dense at first and thinning out.
+  for (let t = 0; t < dur; ) {
+    const fade = 1 - t / dur;
+    const clap = c.createBufferSource();
+    clap.buffer = noise;
+    const bp = c.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = 1100 + Math.random() * 1600;
+    bp.Q.value = 1.4;
+    const cg = c.createGain();
+    const when = at + t;
+    cg.gain.setValueAtTime(gain * (0.35 + Math.random() * 0.4) * fade, when);
+    cg.gain.exponentialRampToValueAtTime(0.0001, when + 0.04);
+    clap.connect(bp);
+    bp.connect(cg);
+    cg.connect(out!);
+    clap.start(when, Math.random() * 1.9, 0.05);
+    t += 0.012 + Math.random() * 0.03 + (t / dur) * 0.05;
+  }
+}
+
+/** A firework: a rising whistle, a pop and falling sparkles. */
+function firework(at: number, gain: number) {
+  tone({ freq: 700, at, dur: 0.35, type: "sine", gain: 0.06 * gain, slideTo: 2600 });
+  sweep({ at: at + 0.35, dur: 0.2, from: 4000, to: 800, filter: "lowpass", q: 0.6, gain: 0.35 * gain });
+  tone({ freq: 120, at: at + 0.35, dur: 0.2, type: "sine", gain: 0.3 * gain, slideTo: 50 });
+  for (let i = 0; i < 6; i++) {
+    tone({ freq: 2200 + Math.random() * 2200, at: at + 0.45 + i * 0.07 + Math.random() * 0.04, dur: 0.12, type: "sine", gain: 0.05 * gain });
+  }
+}
+
+/**
+ * The scoreboard is finished: a drum roll, a cymbal crash and a fanfare, then
+ * the crowd cheers while fireworks go off with the confetti. A draw gets the
+ * same build-up with a warmer, shared chord.
+ */
+export function playWinner(draw = false): void {
   const c = audio();
   if (!c || c.state !== "running") return;
   const now = c.currentTime + 0.05;
   cancelTicks(now);
-  // A drum roll, then a rising call and a held major chord.
-  for (let t = 0; t < 0.9; t += 0.045) pendingTicks.push(tick(now + t, 0.12 + t * 0.25));
-  const call = [
-    [392, 0.95, 0.14],
-    [392, 1.1, 0.14],
-    [392, 1.25, 0.14],
-    [523.25, 1.4, 0.5],
-  ] as const;
-  for (const [f, t, d] of call) {
-    tone({ freq: f, at: now + t, dur: d, type: "sawtooth", gain: 0.1, lowpass: 2400 });
-    tone({ freq: f * 2, at: now + t, dur: d, type: "triangle", gain: 0.08 });
+  // Drum roll building up.
+  for (let t = 0; t < 1.15; t += 0.04) pendingTicks.push(tick(now + t, 0.1 + t * 0.3));
+  tone({ freq: 70, at: now, dur: 1.15, type: "sine", gain: 0.05, slideTo: 110 });
+  const hit = now + 1.2;
+  cymbal(hit, 0.35);
+  tone({ freq: 80, at: hit, dur: 0.5, type: "sine", gain: 0.5, slideTo: 40 });
+  if (draw) {
+    // Two rising calls that meet on the same chord.
+    for (const [f, t] of [[392, 0], [440, 0.18], [493.88, 0.36]] as const) {
+      tone({ freq: f, at: hit + t, dur: 0.16, type: "sawtooth", gain: 0.09, lowpass: 2400 });
+      tone({ freq: f * 1.5, at: hit + t, dur: 0.16, type: "triangle", gain: 0.07 });
+    }
+    for (const f of [523.25, 659.25, 783.99, 1046.5]) {
+      tone({ freq: f, at: hit + 0.6, dur: 1.6, type: "triangle", gain: 0.08, vibrato: 2 });
+      tone({ freq: f / 2, at: hit + 0.6, dur: 1.6, type: "sawtooth", gain: 0.04, lowpass: 1600 });
+    }
+  } else {
+    // Ta-ta-ta-taaa, then a held major chord.
+    for (const [f, t, d] of [[392, 0, 0.14], [392, 0.16, 0.14], [392, 0.32, 0.14], [523.25, 0.48, 0.5], [659.25, 1.0, 0.16], [783.99, 1.18, 0.16]] as const) {
+      tone({ freq: f, at: hit + t, dur: d, type: "sawtooth", gain: 0.1, lowpass: 2600 });
+      tone({ freq: f * 2, at: hit + t, dur: d, type: "triangle", gain: 0.07 });
+    }
+    for (const f of [523.25, 659.25, 783.99, 1046.5]) {
+      tone({ freq: f, at: hit + 1.36, dur: 1.7, type: "sawtooth", gain: 0.06, lowpass: 2200, vibrato: 3 });
+      tone({ freq: f, at: hit + 1.36, dur: 1.7, type: "triangle", gain: 0.07 });
+    }
+    cymbal(hit + 1.36, 0.25);
   }
-  for (const f of [523.25, 659.25, 783.99, 1046.5]) {
-    tone({ freq: f, at: now + 1.95, dur: 1.4, type: "sawtooth", gain: 0.06, lowpass: 2200, vibrato: 3 });
-    tone({ freq: f, at: now + 1.95, dur: 1.4, type: "triangle", gain: 0.07 });
-  }
+  // The crowd goes wild, and fireworks go off with the confetti.
+  applause(hit + 0.4, 4.2, 0.5);
+  for (const t of [0.9, 1.5, 2.3, 3.0]) firework(hit + t + Math.random() * 0.15, 0.8);
 }
 
 /* ------------------------------------------------------------------ */
