@@ -111,7 +111,7 @@ export function ConnectPanel({
           <Smartphone size={18} className="text-muted" /> Phone remote
         </h3>
         <p className="mt-1 text-sm text-muted">
-          Lets a helper add and deduct points from their phone, without the password. They cannot change teams, settings or history.
+          Lets a helper add and deduct points from their phone. They cannot change teams, settings or history.
         </p>
         <div className="mt-4 flex gap-4">
           {showRemote ? (

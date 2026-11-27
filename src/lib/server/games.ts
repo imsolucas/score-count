@@ -180,6 +180,14 @@ export async function getOperatorSnapshot(db: Db, gameId: string): Promise<Opera
   return { ...snap, ...(await operatorExtras(db, gameId)) };
 }
 
+/** The most recently finished scoreboard, for the "last result" views. */
+export async function getLastFinishedId(db: Db): Promise<string | null> {
+  const { rows } = await db.query<{ id: string }>(
+    "select id from games where status = 'finished' order by ended_at desc nulls last limit 1",
+  );
+  return rows[0]?.id ?? null;
+}
+
 export async function getLiveGameId(db: Db): Promise<string | null> {
   const { rows } = await db.query<{ id: string }>("select id from games where status = 'live' limit 1");
   return rows[0]?.id ?? null;
@@ -480,7 +488,20 @@ export async function executeCommand(
     if (fresh.rows.length > 0) {
       // Finished games are immutable. (A retried command that already ended the
       // game falls through the idempotency check above instead.)
-      if (game.status !== "live") throw new AppError(409, "This scoreboard has finished and can no longer be changed.", "finished");
+      // Finished scoreboards are immutable. The one exception is replaying the
+      // winner reveal on the big screen, which changes no scores.
+      const replay = game.status === "finished" && command.type === "playIntro";
+      if (game.status !== "live" && !replay) {
+        throw new AppError(409, "This scoreboard has finished and can no longer be changed.", "finished");
+      }
+      if (replay) {
+        // Put this result back on the big screen, even if it finished a while ago.
+        await q.query(
+          `insert into app_settings (key, value) values ('shownResult', $1::jsonb)
+           on conflict (key) do update set value = excluded.value`,
+          [JSON.stringify({ id: game.id, at: new Date().toISOString() })],
+        );
+      }
 
       const ctx: Ctx = { q, game, settings: parseSettings(game.settings), commandId, seq: game.event_seq };
       await apply(ctx, command);
@@ -706,12 +727,17 @@ export async function getDisplayPayload(
 ): Promise<{ tag: string; payload: DisplayPayload | null }> {
   const head = (
     await db.query<{ token: string | null; id: string | null; version: number | null }>(
-      `select (select value #>> '{}' from app_settings where key = 'displayToken') as token, g.id, g.version
+      `with shown as (
+         select (value ->> 'id')::uuid as id, (value ->> 'at')::timestamptz as at
+         from app_settings where key = 'shownResult'
+       )
+       select (select value #>> '{}' from app_settings where key = 'displayToken') as token, g.id, g.version
        from (select 1) one
        left join lateral (
-         select id, version from games
-         where status = 'live' or ended_at > now() - interval '${RESULT_LINGER}'
-         order by (status = 'live') desc, ended_at desc limit 1
+         -- The live scoreboard; otherwise the latest result (finished, or replayed by the operator).
+         select gm.id, gm.version from games gm left join shown s on s.id = gm.id
+         where gm.status = 'live' or greatest(gm.ended_at, s.at) > now() - interval '${RESULT_LINGER}'
+         order by (gm.status = 'live') desc, greatest(gm.ended_at, s.at) desc nulls last limit 1
        ) g on true`,
     )
   ).rows[0];

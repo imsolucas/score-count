@@ -46,10 +46,12 @@ export function useLiveGame(remoteToken?: string) {
 
   const refresh = useCallback(async () => {
     try {
-      const res = await api<{ live: OperatorSnapshot | null }>(stateUrl);
+      const res = await api<{ live: OperatorSnapshot | null; lastFinished?: OperatorSnapshot | null }>(stateUrl);
       if (queue.current.length > 0) return;
-      // A finished game stays on screen until the operator leaves it.
-      if (res.live || liveRef.current?.game.status !== "finished") accept(res.live);
+      // With nothing running, the operator panel shows the most recent result
+      // (the remote-control endpoint never sends one).
+      const next = res.live ?? res.lastFinished ?? null;
+      if (next || liveRef.current?.game.status !== "finished") accept(next);
       setOffline(false);
       setLoaded(true);
     } catch (err) {

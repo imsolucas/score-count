@@ -581,3 +581,44 @@ input[type="number"] {
 [data-anim="off"] .sc-pop,
 [data-anim="off"] .sc-timer.is-throbbing,
 [data-anim="off"] .sc-ground.is-win .sc-rays { animation: none; }
+
+/* Winner reveal: the teaser that shakes during the drum roll. */
+.sc-win-tease {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  padding: 1.6vh 3vw 1vh;
+  background: var(--color-paper);
+  border: 0.6vmin solid var(--color-ink);
+  border-radius: 1vmin;
+  box-shadow: 1vmin 1vmin 0 var(--color-ink);
+  font-family: var(--font-display);
+  font-size: 9vh;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--color-ink);
+  animation: sc-tease-shake 120ms linear infinite;
+}
+@keyframes sc-tease-shake {
+  0% { rotate: -2deg; }
+  50% { rotate: 2deg; }
+  100% { rotate: -2deg; }
+}
+
+/* Leaderboard: a row that just climbed a place jumps and flashes. */
+.sc-row.sc-climb { animation: sc-climb 900ms 350ms ease-out both; }
+@keyframes sc-climb {
+  0% { scale: 1; filter: none; }
+  25% { scale: 1.035; filter: brightness(1.25) drop-shadow(0 0 1.4vmin var(--team)); }
+  55% { scale: 0.99; }
+  100% { scale: 1; filter: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-win-tease, .sc-row.sc-climb { animation: none; }
+}
+[data-anim="off"] .sc-win-tease,
+[data-anim="off"] .sc-row.sc-climb { animation: none; }

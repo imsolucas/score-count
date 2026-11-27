@@ -6,10 +6,11 @@ import { ArrowRight, History, Play, Plus, Settings } from "lucide-react";
 import { api } from "@/lib/client/api";
 import type { OperatorSnapshot } from "@/lib/shared/types";
 import { ConnectPanel } from "@/components/ConnectPanel";
+import { LastResult } from "@/components/LastResult";
 import { OperatorShell } from "@/components/OperatorShell";
 import { Panel, TeamDot } from "@/components/ui";
 
-type HomeData = { live: OperatorSnapshot | null; displayToken: string; remoteToken: string };
+type HomeData = { live: OperatorSnapshot | null; lastFinished: OperatorSnapshot | null; displayToken: string; remoteToken: string };
 
 function Dashboard() {
   const [data, setData] = useState<HomeData | null>(null);
@@ -71,6 +72,8 @@ function Dashboard() {
         </Panel>
       )}
 
+      {!live && data.lastFinished && <LastResult result={data.lastFinished} />}
+
       <Panel>
         <ConnectPanel displayToken={data.displayToken} remoteToken={data.remoteToken} displays={live?.displays} />
       </Panel>
@@ -78,7 +81,7 @@ function Dashboard() {
       <div className="grid gap-4 sm:grid-cols-2">
         {[
           { href: "/history", icon: History, title: "History", text: "Final results and every score change from past scoreboards." },
-          { href: "/settings", icon: Settings, title: "Settings", text: "Password, default teams and scoring, links, backup and restore." },
+          { href: "/settings", icon: Settings, title: "Settings", text: "Default teams and scoring, links, backup and restore." },
         ].map(({ href, icon: Icon, title, text }) => (
           <Link key={href} href={href} className="group rounded-2xl border border-line bg-panel p-5 transition hover:border-muted/40">
             <div className="flex items-center gap-2 font-medium">

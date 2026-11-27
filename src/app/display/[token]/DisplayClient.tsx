@@ -12,7 +12,7 @@ import { actionFor, Burst, ComicCrown, ComicGround, onTeam } from "@/components/
 import { Confetti } from "@/components/Confetti";
 import { SlotNumber } from "@/components/SlotNumber";
 import { useTimerMs } from "@/components/TimerClock";
-import { onSoundState, playEntrance, playNewLeader, playScoreDown, playScoreUp, playWinner, rollMs, soundReady, unlockSound } from "@/lib/client/sound";
+import { onSoundState, playBackToBoard, playEntrance, playLeaderboardReveal, playNewLeader, playOvertake, playScoreDown, playScoreUp, playWinner, rollMs, soundReady, unlockSound } from "@/lib/client/sound";
 
 type Chip = { key: number; teamId: string; delta: number };
 
@@ -33,7 +33,8 @@ export function chooseGrid(n: number, width: number, height: number, digits: num
     const empty = cols * rows - n;
     // Slightly prefer complete rows and cards that are not extreme slivers.
     const shape = cellW / cellH;
-    const quality = font * (1 - (0.12 * empty) / n) * (shape > 4 || shape < 0.3 ? 0.8 : 1);
+    // Tall, narrow cards squeeze the team name, so prefer wider cards unless they cost a lot of score size.
+    const quality = font * (1 - (0.12 * empty) / n) * (shape > 4 || shape < 0.3 ? 0.8 : shape < 0.75 ? 0.85 : 1);
     if (quality > best.quality) best = { cols, rows, quality };
   }
   return { cols: best.cols, rows: best.rows };
@@ -68,7 +69,8 @@ function nameSize(len: number, tier: Tier, hasLogo: boolean): string {
   if (tier === "compact") return `max(4.5cqw, min(11.5cqh, ${Math.min(9, 290 / n).toFixed(2)}cqw))`;
   // One line while it still fits at a readable size; past that, two smaller lines.
   const room = hasLogo ? 0.78 : 1;
-  return n <= 24 ? `min(15cqh, ${((195 * room) / n).toFixed(2)}cqw)` : `min(9.5cqh, ${((360 * room) / n).toFixed(2)}cqw)`;
+  // The comic face is wide once outlined, so allow roughly 0.65em per character.
+  return n <= 24 ? `min(15cqh, ${((150 * room) / n).toFixed(2)}cqw)` : `min(9.5cqh, ${((290 * room) / n).toFixed(2)}cqw)`;
 }
 
 function Signed({ value }: { value: number }) {
@@ -243,9 +245,29 @@ function Header({ snap, clockOffset, label }: { snap: Snapshot; clockOffset: num
 }
 
 /** Everyone from first to last, as a ranked list. */
-function Leaderboard({ snap, animate, clockOffset }: { snap: Snapshot; animate: boolean; clockOffset: number }) {
+/**
+ * When each leaderboard row lands during the reveal, by place (index 0 is first):
+ * last place first, building up to first place after a short pause.
+ */
+export function leaderboardRevealMs(n: number): number[] {
+  const step = n <= 6 ? 420 : n <= 12 ? 240 : 110;
+  return Array.from({ length: n }, (_, i) => (n - 1 - i) * step + (i === 0 ? 450 : 0) + 250);
+}
+
+function Leaderboard({ snap, animate, rev, clockOffset }: { snap: Snapshot; animate: boolean; rev: number; clockOffset: number }) {
   const { game, teams } = snap;
   const ranked = [...teams].sort((a, b) => a.rank - b.rank || a.position - b.position);
+  // The reveal plays only when the view is switched to live, not on a reload.
+  const [revealing] = useState(animate);
+  const landAt = leaderboardRevealMs(ranked.length);
+  // Teams that moved up a place in this update get a brief pulse.
+  const order = ranked.map((t) => t.id).join(",");
+  const [climb, setClimb] = useState({ order, rev, ids: new Set<string>() });
+  if (climb.order !== order) {
+    const before = climb.order.split(",");
+    const ids = new Set(ranked.filter((t, i) => before.indexOf(t.id) > i).map((t) => t.id));
+    setClimb({ order, rev, ids });
+  }
   const cols = ranked.length > 8 ? 2 : 1;
   const rows = Math.ceil(ranked.length / cols);
   const scores = ranked.map((t) => t.score);
@@ -275,14 +297,19 @@ function Leaderboard({ snap, animate, clockOffset }: { snap: Snapshot; animate: 
             <motion.li
               key={t.id}
               layout={animate}
-              initial={animate ? { opacity: 0, x: "-6vw" } : false}
-              animate={{ opacity: 1, x: 0 }}
-              transition={{ layout: { type: "spring", stiffness: 260, damping: 30 }, default: { delay: i * 0.06, duration: 0.4, ease: "easeOut" } }}
+              // Rows slam in from the side, last place first, first place last and biggest.
+              initial={revealing ? { opacity: 0, x: i === 0 ? 0 : "40vw", scale: i === 0 ? 1.6 : 1, rotate: i === 0 ? -4 : 2 } : false}
+              animate={{ opacity: 1, x: 0, scale: 1, rotate: 0 }}
+              transition={{
+                layout: { type: "spring", stiffness: 260, damping: 30 },
+                default: { delay: revealing ? landAt[i] / 1000 : 0, type: "spring", stiffness: i === 0 ? 300 : 420, damping: i === 0 ? 12 : 22 },
+              }}
               data-testid="leaderboard-row"
+              data-climbed={animate && climb.ids.has(t.id) ? "" : undefined}
               data-team={t.name}
               data-leader={lead ? "true" : undefined}
               data-dark={on.dark ? "" : undefined}
-              className={`sc-row ${tight ? "is-tight" : ""}`}
+              className={`sc-row ${tight ? "is-tight" : ""} ${animate && climb.ids.has(t.id) && climb.rev === rev ? "sc-climb" : ""}`}
               style={{ "--team": t.color, "--on-team": on.color } as CSSProperties}
             >
               {/* How far each team has come, as a strip along the bottom edge. */}
@@ -416,8 +443,18 @@ function Board({
   );
 }
 
+/** When the winner appears, in step with the drum roll and cymbal of the winner sound. */
+const REVEAL_HIT_MS = 1250;
+
 function Results({ snap, celebrate }: { snap: Snapshot; celebrate: boolean }) {
   const { game, teams } = snap;
+  // While the drum roll plays the winner stays hidden behind a teaser.
+  const [rolling, setRolling] = useState(celebrate);
+  useEffect(() => {
+    if (!celebrate) return;
+    const t = setTimeout(() => setRolling(false), REVEAL_HIT_MS);
+    return () => clearTimeout(t);
+  }, [celebrate]);
   const winners = teams.filter((t) => game.result?.teamIds.includes(t.id));
   const draw = game.result?.kind === "draw";
   const ranked = [...teams].sort((a, b) => a.rank - b.rank || a.position - b.position);
@@ -435,11 +472,26 @@ function Results({ snap, celebrate }: { snap: Snapshot; celebrate: boolean }) {
   return (
     <div data-testid="display-results" className={`sc-win ${longList ? "has-long-list" : ""}`}>
       <ComicGround win />
-      {celebrate && <Confetti colors={[...winners.map((t) => t.color), "#ffffff", "#e3262b", "#2fb4ff"]} />}
+      {celebrate && !rolling && <Confetti colors={[...winners.map((t) => t.color), "#ffffff", "#e3262b", "#2fb4ff"]} />}
+      <AnimatePresence>
+        {rolling && (
+          <motion.p
+            key="tease"
+            className="sc-win-tease"
+            data-testid="winner-tease"
+            initial={{ opacity: 0, scale: 0.6 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 2.2, transition: { duration: 0.18 } }}
+            transition={{ duration: 0.35, ease: [0.3, 1.4, 0.5, 1] }}
+          >
+            {draw ? "And it’s…" : "And the winner is…"}
+          </motion.p>
+        )}
+      </AnimatePresence>
       <motion.div
-        initial={celebrate ? { opacity: 0, scale: 0.85 } : false}
-        animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.5, ease: [0.3, 1.4, 0.5, 1] }}
+        initial={celebrate ? { opacity: 0, scale: 0.3, rotate: -10 } : false}
+        animate={rolling ? { opacity: 0, scale: 0.3, rotate: -10 } : { opacity: 1, scale: 1, rotate: 0 }}
+        transition={{ type: "spring", stiffness: 320, damping: 14, mass: 0.9 }}
         className="sc-win-body"
       >
         <Burst kind="boom" className={`sc-win-burst ${draw ? "is-draw" : ""} ${many || bannerRows > 1 ? "is-small" : ""}`}>
@@ -498,17 +550,22 @@ function Results({ snap, celebrate }: { snap: Snapshot; celebrate: boolean }) {
       {rest.length > 0 && !many && (
         <motion.ol
           initial={celebrate ? { opacity: 0, y: 30 } : false}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: celebrate ? 0.9 : 0, duration: 0.4 }}
+          animate={rolling ? { opacity: 0, y: 30 } : { opacity: 1, y: 0 }}
+          transition={{ delay: celebrate && !rolling ? 0.7 : 0, duration: 0.4 }}
           className="sc-podium"
         >
-          {rest.map((t) => (
-            <li key={t.id}>
+          {rest.map((t, i) => (
+            <motion.li
+              key={t.id}
+              initial={celebrate ? { opacity: 0, y: "4vh", scale: 0.8 } : false}
+              animate={rolling ? { opacity: 0, y: "4vh", scale: 0.8 } : { opacity: 1, y: 0, scale: 1 }}
+              transition={{ delay: celebrate && !rolling ? 0.8 + i * 0.12 : 0, type: "spring", stiffness: 380, damping: 18 }}
+            >
               <span className="sc-podium-rank">{ordinal(t.rank)}</span>
               <span className="sc-dot" style={{ background: t.color }} />
               <span className="max-w-[22vw] truncate">{t.name}</span>
               <span className="sc-podium-score">{String(t.score).replace("-", "−")}</span>
-            </li>
+            </motion.li>
           ))}
           {restAll.length > rest.length && <li style={{ paddingLeft: "2vh" }}>+{restAll.length - rest.length} more</li>}
         </motion.ol>
@@ -535,7 +592,7 @@ function Centered({ title, text }: { title: string; text: string }) {
 
 export function DisplayClient() {
   const { token } = useParams<{ token: string }>();
-  const { payload, live, rev, changes, entrances, entranceRev, connection, clockOffset } = useDisplay(token);
+  const { payload, live, rev, changes, entrances, entranceRev, revealRev, connection, clockOffset } = useDisplay(token);
   const reducedMotion = useReducedMotion();
   const [expiredRev, setExpiredRev] = useState(0);
   const [hint, setHint] = useState(true);
@@ -587,20 +644,32 @@ export function DisplayClient() {
   }, []);
 
   // Play for live changes only: never on first load, a reload or catching up after a dropout.
-  const heard = useRef<{ gameId: string | null; status: string | null; leader: string | null }>({ gameId: null, status: null, leader: null });
+  const heard = useRef<{ gameId: string | null; status: string | null; leader: string | null; view: string | null; order: string }>({
+    gameId: null,
+    status: null,
+    leader: null,
+    view: null,
+    order: "",
+  });
   useEffect(() => {
     if (!game) return;
     const before = heard.current;
     const leaderNow = game.game.settings.showLeader ? leaderId(game.teams, game.game.settings.winRule) : null;
-    heard.current = { gameId: game.game.id, status: game.game.status, leader: leaderNow };
+    const orderNow = [...game.teams].sort((a, b) => a.rank - b.rank || a.position - b.position).map((t) => t.id).join(",");
+    heard.current = { gameId: game.game.id, status: game.game.status, leader: leaderNow, view: game.game.displayView, order: orderNow };
     if (!soundOn || !live || before.gameId !== game.game.id) return;
     const mark = (what: string) => {
       if (mainRef.current) mainRef.current.dataset.sound = `${what}#${rev}`;
     };
-    if (game.game.status === "finished") {
-      if (before.status === "live") {
-        playWinner(game.game.result?.kind === "draw");
-        mark("winner");
+    if (game.game.status === "finished") return; // the winner reveal has its own sound
+    const view = game.game.displayView;
+    if (before.view && before.view !== view) {
+      if (view === "leaderboard") {
+        playLeaderboardReveal(leaderboardRevealMs(game.teams.length));
+        mark("leaderboard");
+      } else {
+        playBackToBoard();
+        mark("board");
       }
       return;
     }
@@ -616,12 +685,27 @@ export function DisplayClient() {
       playScoreDown(biggest.delta);
       mark(`down:${biggest.delta}`);
     }
+    // On the leaderboard a team moving up a place gets a whoosh as its row climbs.
+    const beforeOrder = before.order.split(",");
+    const climbed = view === "leaderboard" && orderNow.split(",").some((id, i) => beforeOrder.indexOf(id) > i);
+    if (climbed) {
+      playOvertake(rollMs(biggest.delta, digits) + 150);
+      mark(`overtake:${biggest.delta}`);
+    }
     if (leaderNow && leaderNow !== before.leader) {
       playNewLeader(rollMs(biggest.delta, digits) + 550);
       mark(`leader:${biggest.delta}`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per accepted update
   }, [rev]);
+
+  // The winner reveal: the operator just finished, or replayed the result.
+  useEffect(() => {
+    if (revealRev === 0 || !soundOn || !game) return;
+    playWinner(game.game.result?.kind === "draw");
+    if (mainRef.current) mainRef.current.dataset.sound = `winner#${revealRev}`;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per reveal
+  }, [revealRev]);
 
   // Each team's entrance has its own sound, timed to its animation. Entrances only
   // happen for live changes (a new scoreboard, a team added, or a replay).
@@ -680,11 +764,11 @@ export function DisplayClient() {
   } else if (!game) {
     body = <Centered title="Score Count" text="Waiting for the next game to start" />;
   } else if (game.game.status === "finished") {
-    body = <Results snap={game} celebrate={animations} />;
+    body = <Results key={`result-${revealRev}`} snap={game} celebrate={animations && revealRev > 0} />;
   } else {
     body =
       game.game.displayView === "leaderboard" ? (
-        <Leaderboard snap={game} animate={animate} clockOffset={clockOffset} />
+        <Leaderboard snap={game} animate={animate} rev={rev} clockOffset={clockOffset} />
       ) : (
         <Board snap={game} animate={animate} chips={chips} rev={rev} clockOffset={clockOffset} entrances={activeEntrances} entranceKey={entranceRev} />
       );

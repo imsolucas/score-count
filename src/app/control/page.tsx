@@ -12,16 +12,16 @@ import {
   RotateCcw,
   Settings2,
   Timer,
-  Trophy,
   Undo2,
   Users,
   Wifi,
   WifiOff,
 } from "lucide-react";
-import { formatDateTime, ordinal, signed } from "@/lib/client/api";
+import { signed } from "@/lib/client/api";
 import { useLiveGame } from "@/lib/client/useLiveGame";
 import { leaderId, placesMeaningful } from "@/lib/shared/ranking";
 import type { OperatorSnapshot } from "@/lib/shared/types";
+import { LastResult } from "@/components/LastResult";
 import { OperatorShell } from "@/components/OperatorShell";
 import { TimerClock } from "@/components/TimerClock";
 import { Button, ConfirmDialog, TeamDot } from "@/components/ui";
@@ -30,40 +30,13 @@ import { TeamCard } from "./TeamCard";
 
 type Modal = null | "teams" | "settings" | "connect" | "timer" | "reset" | "end";
 
-function Finished({ live }: { live: OperatorSnapshot }) {
-  const result = live.game.result;
-  const winners = live.teams.filter((t) => result?.teamIds.includes(t.id));
-  const ranked = [...live.teams].sort((a, b) => a.rank - b.rank || a.position - b.position);
+function Finished({ live, onReplay }: { live: OperatorSnapshot; onReplay: () => void }) {
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-6 px-4 py-10">
-      <div className="rounded-2xl border-[3px] border-ink bg-panel p-8 text-center shadow-pop-md">
-        <Trophy className="mx-auto text-hero-red" size={36} />
-        <p className="mt-4 text-sm font-medium uppercase tracking-widest text-muted">
-          {result?.kind === "draw" ? "Draw" : "Winner"}
-        </p>
-        <h1 className="mt-1 font-display text-5xl uppercase leading-none">{winners.map((t) => t.name).join(" & ")}</h1>
-        <p className="mt-2 text-sm text-muted">
-          {live.game.name} · saved to history{live.game.endedAt ? ` · ${formatDateTime(live.game.endedAt)}` : ""}
-        </p>
-        <ol className="mt-6 flex flex-col gap-1.5 text-left">
-          {ranked.map((t) => (
-            <li key={t.id} className="flex items-center gap-3 rounded-lg bg-bg px-3 py-2 text-sm">
-              <span className="w-8 text-muted">{ordinal(t.rank)}</span>
-              <TeamDot color={t.color} />
-              <span className="flex-1 truncate">{t.name}</span>
-              <span className="font-score text-2xl leading-none">{t.score}</span>
-            </li>
-          ))}
-        </ol>
-      </div>
-      <div className="flex flex-wrap justify-center gap-3">
-        <Link href={`/history/${live.game.id}`} className="inline-flex h-11 items-center rounded-xl border-[3px] border-ink bg-panel px-4 text-sm font-extrabold shadow-pop-sm hover:bg-panel-2">
-          View full results
-        </Link>
-        <Link href="/setup" className="inline-flex h-11 items-center rounded-xl border-[3px] border-ink bg-accent px-4 text-sm font-extrabold text-accent-ink shadow-pop-sm hover:bg-sun-300">
-          New scoreboard
-        </Link>
-      </div>
+    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 px-4 py-10">
+      <LastResult result={live} heading="Final result" onReplay={onReplay} />
+      <Link href="/" className="self-center text-sm font-bold text-muted underline-offset-2 hover:underline">
+        Back to home
+      </Link>
     </div>
   );
 }
@@ -116,7 +89,7 @@ function ControlPanel() {
       </div>
     );
   }
-  if (live.game.status === "finished") return <Finished live={live} />;
+  if (live.game.status === "finished") return <Finished live={live} onReplay={() => send({ type: "playIntro" })} />;
 
   const { game, teams } = live;
   const leader = game.settings.showLeader ? leaderId(teams, game.settings.winRule) : null;

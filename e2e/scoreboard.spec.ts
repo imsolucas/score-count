@@ -88,7 +88,7 @@ test("create a scoreboard with custom teams", async () => {
   displayUrl = (await op.getByTestId("display-url").innerText()).trim();
   expect(displayUrl).toMatch(/\/display\/[\w-]{10,}$/);
 
-  await op.getByRole("link", { name: "New scoreboard" }).click();
+  await op.getByRole("link", { name: "New scoreboard" }).first().click();
   await expect(op.getByRole("heading", { name: "New scoreboard" })).toBeVisible();
   await op.getByLabel("Scoreboard name").fill("Friday Quiz");
 
@@ -149,8 +149,9 @@ test("the audience display shows the scoreboard and has no controls", async () =
   // Before anyone has scored, nobody is "1st": places only appear once scores differ.
   await expect(tv.locator(".sc-rank")).toHaveCount(0);
   await expect(card("Red Rockets")).toContainText("No points yet");
-  // Browsers need one click before a page may play sound, so the screen offers it.
-  await tv.getByTestId("enable-sound").click();
+  // Browsers usually need one click before a page may play sound, so the screen
+  // offers it. (The test browser sometimes allows sound straight away.)
+  await tv.getByTestId("enable-sound").click({ timeout: 3000 }).catch(() => {});
   await expect(tv.getByTestId("enable-sound")).toHaveCount(0);
   // After that, only the fullscreen toggle is interactive.
   await expect(tv.getByRole("button")).toHaveCount(1);
@@ -268,6 +269,8 @@ test("the leaderboard button shows everyone from first to last on the big screen
   await op.getByRole("button", { name: "Leaderboard" }).click();
   await expect(op.getByRole("button", { name: "Showing leaderboard" })).toHaveAttribute("aria-pressed", "true");
   await expect(tv.getByTestId("display-leaderboard")).toBeVisible();
+  // The reveal has its own sound, and the rows land from last place up to first.
+  await expect(tv.getByTestId("display")).toHaveAttribute("data-sound", /^leaderboard#/);
   const rows = tv.getByTestId("leaderboard-row");
   await expect(rows).toHaveCount(3);
   // Team 2 has 37, Red Rockets 26, Late Llamas 15.
@@ -280,9 +283,13 @@ test("the leaderboard button shows everyone from first to last on the big screen
   await op.getByRole("button", { name: "Add 10 to Late Llamas" }).click();
   await expect(rows.nth(1)).toHaveAttribute("data-team", "Late Llamas");
   await expect(rows.nth(1).locator(".slot")).toHaveAttribute("data-value", "35");
+  // Overtaking someone is heard, and the climbing row flashes.
+  await expect(tv.getByTestId("display")).toHaveAttribute("data-sound", /^overtake:/);
+  await expect(rows.nth(1)).toHaveAttribute("data-climbed", "");
 
   await op.getByRole("button", { name: "Showing leaderboard" }).click();
   await expect(tv.getByTestId("display-leaderboard")).toHaveCount(0);
+  await expect(tv.getByTestId("display")).toHaveAttribute("data-sound", /^board#/);
   await expect(tv.getByTestId("display-team")).toHaveCount(3);
 });
 
@@ -368,13 +375,35 @@ test("state survives a browser refresh on every device", async () => {
 test("finishing shows the winner and saves it to history", async () => {
   await op.getByRole("button", { name: "Finish" }).click();
   await op.getByRole("button", { name: "Finish and save" }).click();
-  await expect(op.getByRole("heading", { name: "Blue Bears" })).toBeVisible();
+  await expect(op.getByTestId("last-result-winner")).toHaveText("Blue Bears");
+  // The big screen builds up with a drum roll before showing the winner.
+  await expect(tv.getByTestId("winner-tease")).toBeVisible();
+  await expect(tv.getByTestId("winner-tease")).toHaveCount(0, { timeout: 5000 });
   await expect(tv.getByTestId("display-results")).toContainText("Winner");
   await expect(tv.getByTestId("display-results")).toContainText("Blue Bears");
   await expect(tv.getByTestId("display")).toHaveAttribute("data-sound", /^winner#/);
   await expect(phone.getByText("Nothing to score yet")).toBeVisible({ timeout: 15_000 });
 
-  await op.getByRole("link", { name: "View full results" }).click();
+  // The result stays on the laptop after a reload, and on Home.
+  await op.reload();
+  await expect(op.getByTestId("last-result-winner")).toHaveText("Blue Bears");
+  // A reload of the big screen shows the result without replaying the celebration.
+  await tv.reload();
+  await expect(tv.getByTestId("display-results")).toContainText("Blue Bears");
+  await expect(tv.getByTestId("winner-tease")).toHaveCount(0);
+  // After a reload the browser may already allow sound, in which case there is no button.
+  await tv.getByTestId("enable-sound").click({ timeout: 3000 }).catch(() => {});
+  await expect(tv.getByTestId("enable-sound")).toHaveCount(0);
+  // "Show winner on big screen" replays the whole reveal, sound included.
+  await op.getByRole("button", { name: "Show winner on big screen" }).click();
+  await expect(op.getByText("Playing the winner reveal on the big screen.")).toBeVisible();
+  await expect(tv.getByTestId("winner-tease")).toBeVisible({ timeout: 15_000 });
+  await expect(tv.getByTestId("display")).toHaveAttribute("data-sound", /^winner#/);
+  await op.goto("/");
+  await expect(op.getByTestId("last-result-winner")).toHaveText("Blue Bears");
+  await op.goto("/control");
+
+  await op.getByRole("link", { name: "Full results" }).click();
   await expect(op.getByTestId("final-ranking").locator("li").first()).toContainText("Blue Bears");
   await expect(op.getByTestId("final-ranking").locator("li").first()).toContainText("37");
   await expect(op.getByText("Round by round")).toHaveCount(0);
@@ -385,7 +414,7 @@ test("finishing shows the winner and saves it to history", async () => {
 
 test("a new scoreboard brings every team onto the screen and leaves history untouched", async () => {
   await op.getByRole("link", { name: "Home" }).click();
-  await op.getByRole("link", { name: "New scoreboard" }).click();
+  await op.getByRole("link", { name: "New scoreboard" }).first().click();
   await op.getByLabel("Scoreboard name").fill("Saturday Final");
   await op.getByRole("button", { name: "Start scoreboard" }).click();
   await expect(op.getByTestId("team-card")).toHaveCount(4);
@@ -403,7 +432,7 @@ test("a new scoreboard brings every team onto the screen and leaves history unto
   await expect(tv.getByTestId("display-results")).toContainText("draw", { ignoreCase: true });
 
   // The setup page was kept in the background; it must be usable again.
-  await op.getByRole("link", { name: "New scoreboard" }).click();
+  await op.getByRole("link", { name: "New scoreboard" }).first().click();
   await expect(op.getByRole("button", { name: "Start scoreboard" })).toBeEnabled();
 
   await op.goto("/history");

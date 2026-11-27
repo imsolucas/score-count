@@ -23,6 +23,12 @@ export type DisplayState = {
   entrances: Entrance[];
   /** The `rev` at which `entrances` was last set. */
   entranceRev: number;
+  /**
+   * The `rev` at which the winner reveal should play: the moment the operator
+   * finishes, or replays the result. Zero on a plain load, so a reload shows the
+   * result without replaying the celebration.
+   */
+  revealRev: number;
 };
 
 export type Entrance = { teamId: string; effect: Exclude<EntranceId, "random">; delayMs: number };
@@ -58,7 +64,7 @@ function clientId(): string {
  * until it recovers.
  */
 export function useDisplay(token: string) {
-  const [state, setState] = useState<DisplayState>({ payload: null, live: false, rev: 0, changes: [], entrances: [], entranceRev: 0 });
+  const [state, setState] = useState<DisplayState>({ payload: null, live: false, rev: 0, changes: [], entrances: [], entranceRev: 0, revealRev: 0 });
   const [connection, setConnection] = useState<DisplayConnection>("connecting");
   const [clockOffset, setClockOffset] = useState(0);
   const current = useRef<DisplayPayload | null>(null);
@@ -137,6 +143,15 @@ export function useDisplay(token: string) {
               .filter((t) => everyone || !known.has(t.id))
               .map((t, i) => ({ teamId: t.id, effect: resolveEntrance(t.entrance, t.id), delayMs: i * ENTRANCE_STAGGER_MS }));
           }
+          // The winner reveal: this scoreboard just finished, or the operator replayed it.
+          let reveal = false;
+          if (prev?.state === "game" && fresh && body.payload.state === "game" && body.payload.game.status === "finished") {
+            const next = body.payload;
+            const sameGame = prev.game.id === next.game.id;
+            reveal = (sameGame && prev.game.status === "live") || (sameGame && next.game.introSeq > prev.game.introSeq) || !sameGame;
+            // A different, older result put back on screen counts too; a different game
+            // appearing because the display just connected does not (prev would be null).
+          }
           const changes: DisplayState["changes"] = [];
           if (live && prev?.state === "game" && body.payload.state === "game" && body.payload.game.status === "live") {
             const before = new Map(prev.teams.map((t) => [t.id, t.score]));
@@ -156,6 +171,7 @@ export function useDisplay(token: string) {
             changes,
             entrances: entrances.length ? entrances : s.entrances,
             entranceRev: entrances.length ? s.rev + 1 : s.entranceRev,
+            revealRev: reveal ? s.rev + 1 : s.revealRev,
           }));
         } else {
           const serverNow = Number(res.headers.get("X-Server-Now"));

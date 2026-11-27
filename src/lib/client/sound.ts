@@ -320,6 +320,61 @@ export function playWinner(draw = false): void {
 }
 
 /* ------------------------------------------------------------------ */
+/* Leaderboard                                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The leaderboard reveal: each row lands with a thump that climbs in pitch
+ * from last place upward, and first place gets a cymbal and a chord.
+ * `delaysMs[i]` is when the row for place i + 1 lands.
+ */
+export function playLeaderboardReveal(delaysMs: number[]): void {
+  const c = audio();
+  if (!c || c.state !== "running") return;
+  const now = c.currentTime + 0.03;
+  cancelTicks(now);
+  const n = delaysMs.length;
+  const scale = [196, 220, 246.94, 261.63, 293.66, 329.63, 349.23, 392, 440, 493.88, 523.25];
+  // A short snare roll under the build-up.
+  const last = Math.max(...delaysMs) / 1000;
+  for (let t = 0; t < last; t += 0.05) pendingTicks.push(tick(now + t, 0.05 + (t / Math.max(last, 0.1)) * 0.12));
+  delaysMs.forEach((ms, i) => {
+    const at = now + ms / 1000;
+    if (i === 0) {
+      cymbal(at, 0.3);
+      tone({ freq: 90, at, dur: 0.45, type: "sine", gain: 0.45, slideTo: 40 });
+      for (const f of [523.25, 659.25, 783.99]) tone({ freq: f, at, dur: 1.1, type: "triangle", gain: 0.08, vibrato: 3 });
+      tone({ freq: 1046.5, at: at + 0.08, dur: 0.9, type: "sine", gain: 0.06 });
+      return;
+    }
+    // Lower places land lower; the climb toward first builds the tension.
+    const note = scale[Math.max(0, Math.min(scale.length - 1, Math.round(((n - 1 - i) / Math.max(1, n - 1)) * (scale.length - 2))))];
+    tone({ freq: 120, at, dur: 0.14, type: "sine", gain: 0.3, slideTo: 60 });
+    tick(at, 0.25);
+    tone({ freq: note, at, dur: 0.16, type: "square", gain: 0.05, lowpass: 2400 });
+  });
+}
+
+/** A team overtakes another on the leaderboard: a quick rising whoosh and a bright ding. */
+export function playOvertake(delayMs = 0): void {
+  const c = audio();
+  if (!c || c.state !== "running") return;
+  const at = c.currentTime + 0.03 + delayMs / 1000;
+  sweep({ at, dur: 0.35, from: 600, to: 4000, q: 1.5, gain: 0.25 });
+  tone({ freq: 500, at, dur: 0.3, type: "triangle", gain: 0.08, slideTo: 1500 });
+  tone({ freq: 1568, at: at + 0.3, dur: 0.35, type: "triangle", gain: 0.16 });
+  tone({ freq: 2093, at: at + 0.38, dur: 0.3, type: "sine", gain: 0.08 });
+}
+
+/** Back from the leaderboard to the team cards: a soft swish. */
+export function playBackToBoard(): void {
+  const c = audio();
+  if (!c || c.state !== "running") return;
+  const at = c.currentTime + 0.03;
+  sweep({ at, dur: 0.4, from: 3000, peak: 1200, to: 500, q: 1.2, gain: 0.2 });
+}
+
+/* ------------------------------------------------------------------ */
 /* Team entrances: one sound per effect, timed to its animation        */
 /* ------------------------------------------------------------------ */
 
