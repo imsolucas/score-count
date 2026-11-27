@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Score Count">
+  <title>Score Count</title>
+  <!-- Comic action burst -->
+  <polygon points="128.0,8.0 146.7,33.8 173.9,17.1 181.3,48.2 212.9,43.1 207.8,74.7 238.9,82.1 222.2,109.3 248.0,128.0 222.2,146.7 238.9,173.9 207.8,181.3 212.9,212.9 181.3,207.8 173.9,238.9 146.7,222.2 128.0,248.0 109.3,222.2 82.1,238.9 74.7,207.8 43.1,212.9 48.2,181.3 17.1,173.9 33.8,146.7 8.0,128.0 33.8,109.3 17.1,82.1 48.2,74.7 43.1,43.1 74.7,48.2 82.1,17.1 109.3,33.8" fill="#ffd60a" stroke="#15131f" stroke-width="10" stroke-linejoin="round"/>
+  <!-- Tilted score card with a drop shadow, like a comic panel -->
+  <g transform="rotate(-8 128 132)">
+    <rect x="58" y="84" width="156" height="104" rx="18" fill="#15131f"/>
+    <rect x="48" y="74" width="156" height="104" rx="18" fill="#e3262b" stroke="#15131f" stroke-width="10"/>
+    <!-- "+1" drawn as shapes, so it looks the same without any font -->
+    <g fill="#ffffff" stroke="#15131f" stroke-width="12" stroke-linejoin="round" paint-order="stroke">
+      <path d="M62 116 H82 V96 H104 V116 H124 V138 H104 V158 H82 V138 H62 Z"/>
+      <path d="M136 106 L160 90 H182 V154 H196 V174 H138 V154 H154 V118 L142 126 Z"/>
+    </g>
+  </g>
+  <!-- Sparkle -->
+  <path d="M212 34 L219 52 L237 59 L219 66 L212 84 L205 66 L187 59 L205 52 Z" fill="#2fb4ff" stroke="#15131f" stroke-width="7" stroke-linejoin="round"/>
+</svg>

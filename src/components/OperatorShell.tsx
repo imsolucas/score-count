@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode } from "react";
-import { History, Home, Settings, Trophy } from "lucide-react";
+import { History, Home, Settings } from "lucide-react";
 
 const NAV = [
   { href: "/", label: "Home", icon: Home },
@@ -22,9 +22,8 @@ export function OperatorShell({ children, bare = false }: { children: ReactNode;
       <header className="border-b-[3px] border-ink bg-accent">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-6 px-4">
           <Link href="/" className="flex items-center gap-2 pt-0.5 font-display text-2xl uppercase leading-none">
-            <span className="-mt-0.5 flex h-8 w-8 items-center justify-center rounded-md border-2 border-ink bg-hero-red text-paper">
-              <Trophy size={16} strokeWidth={2.5} />
-            </span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.svg" alt="" width={40} height={40} className="-my-1 h-10 w-10 shrink-0" />
             Score Count
           </Link>
           <nav className="flex flex-1 items-center gap-1">

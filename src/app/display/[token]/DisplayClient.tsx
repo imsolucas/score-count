@@ -519,6 +519,8 @@ function Results({ snap, celebrate }: { snap: Snapshot; celebrate: boolean }) {
 function Centered({ title, text }: { title: string; text: string }) {
   return (
     <div className="flex h-full flex-col items-center justify-center text-center" style={{ gap: "3.5vh", padding: "4vmin" }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/logo.svg" alt="" style={{ width: "22vh", height: "22vh" }} />
       <h1 className="sc-title" style={{ fontSize: "9vh", maxWidth: "90vw", whiteSpace: "normal" }}>
         {title}
       </h1>
