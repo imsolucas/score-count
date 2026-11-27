@@ -1,0 +1,43 @@
+{
+  "name": "score-count",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:pg": "USE_TEST_DB=1 vitest run",
+    "test:e2e": "playwright test",
+    "test:e2e:pg": "USE_TEST_DB=1 playwright test"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@vercel/functions": "^3.11.4",
+    "lucide-react": "^1.82.0",
+    "motion": "^14.14.0",
+    "next": "16.4.6",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "^20",
+    "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.6",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@10.29.2"
+}

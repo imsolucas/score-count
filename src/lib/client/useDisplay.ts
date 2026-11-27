@@ -1,0 +1,169 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { DisplayPayload } from "../shared/types";
+
+export type DisplayConnection = "connecting" | "ok" | "lost" | "invalid";
+
+export type DisplayState = {
+  payload: DisplayPayload | null;
+  /**
+   * True when this payload is a live change the audience should see roll.
+   * False for the first load and for catch-up after a gap, which snap.
+   */
+  live: boolean;
+  /** Increments with every accepted payload. */
+  rev: number;
+  /** Net score change per team in this payload; empty unless it is a live change. */
+  changes: { teamId: string; delta: number }[];
+};
+
+const FAST_MS = 800; // game in progress
+const CALM_MS = 2000; // game in progress but nothing has changed for a while
+const SLOW_MS = 4000; // no game, or the game has finished
+const CALM_AFTER_MS = 15 * 60_000;
+/** A game left running with nothing happening (e.g. overnight) is checked rarely. */
+const DORMANT_AFTER_MS = 2 * 3600_000;
+const DORMANT_MS = 15_000;
+const HEARTBEAT_MS = 15_000;
+/** A gap longer than this means we missed changes: catch up without animating. */
+const STALE_MS = 5000;
+
+function clientId(): string {
+  try {
+    const existing = sessionStorage.getItem("sc-display-id");
+    if (existing) return existing;
+    const id = crypto.randomUUID();
+    sessionStorage.setItem("sc-display-id", id);
+    return id;
+  } catch {
+    return Math.random().toString(36).slice(2);
+  }
+}
+
+/**
+ * Keeps the audience display in sync by polling a tiny endpoint. The server
+ * answers "nothing changed" (204) almost every time, so this stays cheap; when
+ * the connection drops the last scores stay on screen and polling continues
+ * until it recovers.
+ */
+export function useDisplay(token: string) {
+  const [state, setState] = useState<DisplayState>({ payload: null, live: false, rev: 0, changes: [] });
+  const [connection, setConnection] = useState<DisplayConnection>("connecting");
+  const [clockOffset, setClockOffset] = useState(0);
+  const current = useRef<DisplayPayload | null>(null);
+
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let tag: string | null = null;
+    let lastOk = 0;
+    let lastChange = Date.now();
+    let lastBeat = 0;
+    let failures = 0;
+    let inFlight = false;
+    const id = clientId();
+
+    const schedule = (ms: number) => {
+      if (!stopped) timer = setTimeout(poll, ms);
+    };
+
+    async function poll() {
+      if (inFlight) return; // never run two polling loops
+      inFlight = true;
+      try {
+        await pollOnce();
+      } finally {
+        inFlight = false;
+      }
+    }
+
+    async function pollOnce() {
+      const started = Date.now();
+      const params = new URLSearchParams();
+      if (tag) params.set("tag", tag);
+      if (started - lastBeat > HEARTBEAT_MS) params.set("hb", id);
+      try {
+        const res = await fetch(`/api/display/${encodeURIComponent(token)}?${params}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(8000),
+        });
+        if (stopped) return;
+        if (res.status === 404) {
+          setConnection("invalid");
+          schedule(15_000);
+          return;
+        }
+        if (!res.ok && res.status !== 204) throw new Error(String(res.status));
+        const finished = Date.now();
+        if (params.has("hb")) lastBeat = started;
+
+        if (res.status === 200) {
+          const body = (await res.json()) as { tag: string; payload: DisplayPayload };
+          const prev = current.current;
+          // Never step back to an older version of the same game.
+          const older =
+            prev?.state === "game" &&
+            body.payload.state === "game" &&
+            prev.game.id === body.payload.game.id &&
+            body.payload.game.version < prev.game.version;
+          if (older) {
+            schedule(FAST_MS);
+            return;
+          }
+          const sameGame =
+            prev?.state === "game" && body.payload.state === "game" && prev.game.id === body.payload.game.id;
+          const live = sameGame && failures === 0 && finished - lastOk < STALE_MS;
+          const changes: DisplayState["changes"] = [];
+          if (live && prev?.state === "game" && body.payload.state === "game" && body.payload.game.status === "live") {
+            const before = new Map(prev.teams.map((t) => [t.id, t.score]));
+            for (const t of body.payload.teams) {
+              const old = before.get(t.id);
+              if (old !== undefined && old !== t.score) changes.push({ teamId: t.id, delta: t.score - old });
+            }
+          }
+          tag = body.tag;
+          current.current = body.payload;
+          lastChange = finished;
+          setClockOffset(body.payload.serverNow - (started + finished) / 2);
+          setState((s) => ({ payload: body.payload, live, rev: s.rev + 1, changes }));
+        } else {
+          const serverNow = Number(res.headers.get("X-Server-Now"));
+          if (serverNow) setClockOffset(serverNow - (started + finished) / 2);
+        }
+        failures = 0;
+        lastOk = finished;
+        setConnection("ok");
+      } catch {
+        if (stopped) return;
+        failures += 1;
+        if (failures >= 2) setConnection("lost");
+        schedule(Math.min(1000 * failures, 3000));
+        return;
+      }
+      const p = current.current;
+      const inPlay = p?.state === "game" && p.game.status === "live";
+      const quietFor = Date.now() - lastChange;
+      schedule(!inPlay ? SLOW_MS : quietFor > DORMANT_AFTER_MS ? DORMANT_MS : quietFor > CALM_AFTER_MS ? CALM_MS : FAST_MS);
+    }
+
+    void poll();
+    // Come back promptly when the screen wakes or the network returns.
+    const kick = () => {
+      if (stopped || document.visibilityState !== "visible") return;
+      if (inFlight) return;
+      clearTimeout(timer);
+      void poll();
+    };
+    document.addEventListener("visibilitychange", kick);
+    window.addEventListener("online", kick);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", kick);
+      window.removeEventListener("online", kick);
+    };
+  }, [token]);
+
+  return { ...state, connection, clockOffset };
+}
