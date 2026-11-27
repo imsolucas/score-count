@@ -3,10 +3,17 @@
 import { useRef, useState } from "react";
 import { Reorder, useDragControls } from "motion/react";
 import { GripVertical, ImagePlus, Plus, Trash2, X } from "lucide-react";
-import { LIMITS, TEAM_COLORS } from "@/lib/shared/types";
+import { ENTRANCES, LIMITS, TEAM_COLORS, type EntranceId } from "@/lib/shared/types";
 import { Button, Input } from "./ui";
 
-export type EditableTeam = { key: string; name: string; color: string; logo?: string | null; logoUrl?: string | null };
+export type EditableTeam = {
+  key: string;
+  name: string;
+  color: string;
+  logo?: string | null;
+  logoUrl?: string | null;
+  entrance?: EntranceId;
+};
 
 /** Shrinks an image file to a small square-ish PNG/WebP data URL in the browser. */
 export async function fileToLogo(file: File): Promise<string> {
@@ -35,7 +42,7 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (c: 
       {open && (
         <>
           <button type="button" aria-label="Close colour picker" className="fixed inset-0 z-10 cursor-default" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 top-12 z-20 w-56 rounded-xl border border-line bg-panel-2 p-3 shadow-2xl">
+          <div className="absolute left-0 top-12 z-20 w-56 rounded-xl border-[3px] border-ink bg-panel p-3 shadow-pop-md">
             <div className="grid grid-cols-6 gap-2">
               {TEAM_COLORS.map((c) => (
                 <button
@@ -71,12 +78,14 @@ function Row({
   team,
   canRemove,
   allowLogo,
+  allowEntrance,
   onChange,
   onRemove,
 }: {
   team: EditableTeam;
   canRemove: boolean;
   allowLogo: boolean;
+  allowEntrance: boolean;
   onChange: (patch: Partial<EditableTeam>) => void;
   onRemove: () => void;
 }) {
@@ -88,7 +97,7 @@ function Row({
       value={team}
       dragListener={false}
       dragControls={controls}
-      className="flex items-center gap-2 rounded-xl border border-line bg-panel-2 p-2"
+      className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel-2 p-2 sm:flex-nowrap"
     >
       <button
         type="button"
@@ -100,12 +109,28 @@ function Row({
       </button>
       <ColorPicker value={team.color} onChange={(color) => onChange({ color })} />
       <Input
+        className="min-w-32 flex-1"
         value={team.name}
         maxLength={LIMITS.nameMax}
         placeholder="Team name"
         aria-label="Team name"
         onChange={(e) => onChange({ name: e.target.value })}
       />
+      {allowEntrance && (
+        <select
+          aria-label={`Entrance effect for ${team.name || "team"}`}
+          title="How this team arrives on the big screen"
+          value={team.entrance ?? "random"}
+          onChange={(e) => onChange({ entrance: e.target.value as EntranceId })}
+          className="h-11 w-36 shrink-0 rounded-lg border-2 border-ink bg-panel px-2 text-sm font-bold text-text"
+        >
+          {ENTRANCES.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.label}
+            </option>
+          ))}
+        </select>
+      )}
       {allowLogo && (
         <>
           <input
@@ -133,13 +158,13 @@ function Row({
               </button>
             </span>
           ) : (
-            <Button variant="ghost" className="w-11 px-0" aria-label="Add logo" title="Add logo" onClick={() => fileRef.current?.click()}>
+            <Button variant="ghost" size="icon" aria-label="Add logo" title="Add logo" onClick={() => fileRef.current?.click()}>
               <ImagePlus size={18} />
             </Button>
           )}
         </>
       )}
-      <Button variant="ghost" className="w-11 px-0" aria-label={`Remove ${team.name || "team"}`} disabled={!canRemove} onClick={onRemove}>
+      <Button variant="ghost" size="icon" aria-label={`Remove ${team.name || "team"}`} disabled={!canRemove} onClick={onRemove}>
         <Trash2 size={18} />
       </Button>
     </Reorder.Item>
@@ -151,10 +176,12 @@ export function TeamListEditor({
   teams,
   onChange,
   allowLogo = true,
+  allowEntrance = true,
 }: {
   teams: EditableTeam[];
   onChange: (teams: EditableTeam[]) => void;
   allowLogo?: boolean;
+  allowEntrance?: boolean;
 }) {
   const add = () => {
     const used = new Set(teams.map((t) => t.color));
@@ -169,6 +196,7 @@ export function TeamListEditor({
             key={t.key}
             team={t}
             allowLogo={allowLogo}
+            allowEntrance={allowEntrance}
             canRemove={teams.length > LIMITS.minTeams}
             onChange={(patch) => onChange(teams.map((x) => (x.key === t.key ? { ...x, ...patch } : x)))}
             onRemove={() => onChange(teams.filter((x) => x.key !== t.key))}

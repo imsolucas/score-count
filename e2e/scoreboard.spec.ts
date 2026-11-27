@@ -1,100 +1,153 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 
-const PASSCODE = "test-passcode-1234";
 
 test.describe.configure({ mode: "serial" });
 
 let operatorCtx: BrowserContext;
 let displayCtx: BrowserContext;
+let phoneCtx: BrowserContext;
 let op: Page;
 let tv: Page;
+let phone: Page;
 let displayUrl: string;
+let remoteUrl: string;
 
 const card = (name: string) => op.locator(`[data-testid="team-card"][data-team="${name}"]`);
 const opScore = (name: string) => card(name).getByTestId("team-score");
 const tvScore = (name: string) => tv.locator(`[data-testid="display-team"][data-team="${name}"] .slot`);
 
+/** Sends an operator command straight to the API, for setting up larger scenes quickly. */
+async function command(command: Record<string, unknown>) {
+  const live = await (await operatorCtx.request.get("/api/games/live")).json();
+  const res = await operatorCtx.request.post(`/api/games/${live.live.game.id}/commands`, {
+    data: { commandId: crypto.randomUUID(), command },
+  });
+  expect(res.ok(), JSON.stringify(command)).toBe(true);
+  return res.json();
+}
+
+/** Every team tile is at rest: fully inside the screen, with no leftover entrance transform. */
+async function expectTilesAtRest(count: number) {
+  await expect(tv.getByTestId("display-team")).toHaveCount(count);
+  await expect(tv.locator("[data-entering]")).toHaveCount(0, { timeout: 20_000 });
+  const report = await tv.evaluate(() => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    return [...document.querySelectorAll('[data-testid="display-team"]')].map((el) => {
+      const r = el.getBoundingClientRect();
+      const wrapper = el.parentElement!;
+      return {
+        team: (el as HTMLElement).dataset.team,
+        top: r.top,
+        inside: r.left >= 0 && r.top >= 0 && r.right <= vw + 1 && r.bottom <= vh + 1 && r.width > 40 && r.height > 40,
+        transform: getComputedStyle(wrapper).transform,
+        opacity: getComputedStyle(wrapper).opacity,
+      };
+    });
+  });
+  for (const tile of report) {
+    expect(tile, tile.team).toMatchObject({ inside: true, transform: "none", opacity: "1" });
+  }
+  // The layout is still fitted to the screen (several rows once there are many teams), not collapsed into one strip.
+  if (count >= 6) expect(new Set(report.map((t) => Math.round(t.top))).size, "rows").toBeGreaterThan(1);
+}
+
 test.beforeAll(async ({ browser }) => {
   operatorCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   displayCtx = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   op = await operatorCtx.newPage();
   tv = await displayCtx.newPage();
+  phone = await phoneCtx.newPage();
 });
 
 test.afterAll(async () => {
   await operatorCtx.close();
   await displayCtx.close();
+  await phoneCtx.close();
 });
 
-test("operator pages and APIs are locked without the passcode", async ({ request }) => {
+test("the operator pages open without a password; screens and phones still need their links", async ({ request }) => {
   await op.goto("/");
-  await expect(op).toHaveURL(/\/login/);
-
-  for (const path of ["/api/home", "/api/games", "/api/games/live", "/api/settings", "/api/backup"]) {
-    expect((await request.get(path)).status(), path).toBe(401);
-  }
-  const create = await request.post("/api/games", { data: {} });
-  expect(create.status()).toBe(401);
-  const restore = await request.post("/api/backup/restore", { data: {} });
-  expect(restore.status()).toBe(401);
-  const cmd = await request.post("/api/games/00000000-0000-4000-8000-000000000000/commands", { data: {} });
-  expect(cmd.status()).toBe(401);
-  expect((await request.get("/api/display/not-the-token")).status()).toBe(404);
-
-  await op.getByLabel("Passcode").fill("wrong");
-  await op.getByRole("button", { name: "Unlock" }).click();
-  await expect(op.getByText("Wrong passcode.")).toBeVisible();
-
-  await op.getByLabel("Passcode").fill(PASSCODE);
-  await op.getByRole("button", { name: "Unlock" }).click();
   await expect(op.getByRole("heading", { name: "Ready when you are" })).toBeVisible();
+  // The login and password endpoints are gone.
+  expect((await request.get("/login")).status()).toBe(404);
+  expect((await request.post("/api/auth/login", { data: { passcode: "x" } })).status()).toBe(404);
+  // The big screen and phone remote still need their own unguessable links.
+  expect((await request.get("/api/display/not-the-token")).status()).toBe(404);
+  expect((await request.get("/api/remote/not-the-token")).status()).toBe(404);
 });
 
-test("a cross-site request is refused even with a valid session", async () => {
-  const res = await operatorCtx.request.post("/api/games", {
-    data: {},
-    headers: { Origin: "https://evil.example" },
-  });
+test("a cross-site request is refused", async () => {
+  const res = await operatorCtx.request.post("/api/games", { data: {}, headers: { Origin: "https://evil.example" } });
   expect(res.status()).toBe(403);
 });
 
-test("create a game with custom teams", async () => {
+test("create a scoreboard with custom teams", async () => {
   displayUrl = (await op.getByTestId("display-url").innerText()).trim();
   expect(displayUrl).toMatch(/\/display\/[\w-]{10,}$/);
 
-  await op.getByRole("link", { name: "New game" }).click();
-  await expect(op.getByRole("heading", { name: "New game" })).toBeVisible();
-  await op.getByLabel("Game name").fill("Friday Quiz");
+  await op.getByRole("link", { name: "New scoreboard" }).click();
+  await expect(op.getByRole("heading", { name: "New scoreboard" })).toBeVisible();
+  await op.getByLabel("Scoreboard name").fill("Friday Quiz");
 
   const names = op.getByLabel("Team name");
   await expect(names).toHaveCount(4);
   await op.getByRole("button", { name: "Remove Team 4" }).click();
   await expect(names).toHaveCount(3);
   await names.nth(0).fill("Red Rockets");
+  await op.getByLabel("Entrance effect for Red Rockets").selectOption("smash");
   await op.getByRole("button", { name: "Add team" }).click();
   await names.nth(3).fill("Late Llamas");
   await op.getByRole("button", { name: "Remove Team 3" }).click();
   await expect(names).toHaveCount(3);
 
-  await op.getByRole("button", { name: "Start game" }).click();
+  await op.getByRole("button", { name: "Start scoreboard" }).click();
   await expect(op).toHaveURL(/\/control/);
   await expect(op.getByTestId("team-card")).toHaveCount(3);
   await expect(card("Red Rockets")).toBeVisible();
   await expect(card("Late Llamas")).toBeVisible();
+  // Rounds are gone from the control panel.
+  await expect(op.getByText(/Round \d/)).toHaveCount(0);
 });
 
-test("the audience display shows the game and has no controls", async () => {
+test("the Connect popup offers the big screen and a hidden-by-default phone remote", async () => {
+  await op.getByRole("button", { name: "Connect" }).click();
+  // The home page stays mounted in the background, so look inside the popup only.
+  const dlg = op.getByRole("dialog");
+  await expect(dlg.getByRole("heading", { name: "Connect screens and remotes" })).toBeVisible();
+  await expect(dlg.getByTestId("display-url")).toHaveText(displayUrl);
+  await expect(dlg.getByAltText("QR code for the audience display")).toBeVisible();
+
+  // The remote link can change scores, so it is not shown until asked for.
+  await expect(dlg.getByTestId("remote-url")).toHaveText("Hidden until you show it");
+  await expect(dlg.getByAltText("QR code for the phone remote control")).toHaveCount(0);
+  await dlg.getByRole("button", { name: "Show QR code" }).click();
+  await expect(dlg.getByAltText("QR code for the phone remote control")).toBeVisible();
+  remoteUrl = (await dlg.getByTestId("remote-url").innerText()).trim();
+  expect(remoteUrl).toMatch(/\/remote\/[\w-]{10,}$/);
+  expect(remoteUrl.split("/").pop()).not.toBe(displayUrl.split("/").pop());
+
+  // "Open display window" pops the display out in its own window.
+  const [popup] = await Promise.all([op.waitForEvent("popup"), dlg.getByRole("button", { name: "Open display window" }).click()]);
+  await expect(popup.getByTestId("display-team")).toHaveCount(3);
+  await popup.close();
+  await dlg.getByRole("button", { name: "Close" }).click();
+});
+
+test("the audience display shows the scoreboard and has no controls", async () => {
   await tv.goto(displayUrl);
   await expect(tv.getByTestId("display-team")).toHaveCount(3);
   await expect(tv.getByRole("heading", { name: "Friday Quiz" })).toBeVisible();
   await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "0");
+  // Loading the page is not an entrance: nothing animates in.
+  await expect(tv.locator("[data-entering]")).toHaveCount(0);
+  await expect(tv.getByText(/Round \d/)).toHaveCount(0);
   // Only the fullscreen toggle is interactive.
   await expect(tv.getByRole("button")).toHaveCount(1);
   await expect(tv.getByRole("link")).toHaveCount(0);
-  // The display context has no operator session.
-  expect((await displayCtx.request.get("/api/home")).status()).toBe(401);
-  await expect(op.getByTestId("connection-status")).toContainText("1 display", { timeout: 20_000 });
+  await expect(op.getByTestId("connection-status")).toContainText(/\d display/, { timeout: 20_000 });
 });
 
 test("quick, custom and rapid score changes reach the display", async () => {
@@ -103,10 +156,10 @@ test("quick, custom and rapid score changes reach the display", async () => {
   await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "5");
 
   await op.getByLabel("Custom amount for Team 2").fill("37");
-  await op.getByLabel("Note for this adjustment").fill("bonus round");
+  await op.getByLabel("Note for this adjustment").fill("bonus points");
   await op.getByRole("button", { name: "Add custom amount to Team 2" }).click();
   await expect(tvScore("Team 2")).toHaveAttribute("data-value", "37");
-  await expect(op.getByTestId("activity")).toContainText("bonus round");
+  await expect(op.getByTestId("activity")).toContainText("bonus points");
 
   await op.getByRole("button", { name: "Deduct 1 from Red Rockets" }).click();
   await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "4");
@@ -115,51 +168,76 @@ test("quick, custom and rapid score changes reach the display", async () => {
   for (let i = 0; i < 15; i++) await plusOne.click({ delay: 5 });
   await expect(opScore("Late Llamas")).toHaveText("15");
   await expect(tvScore("Late Llamas")).toHaveAttribute("data-value", "15");
-  // Team 2 leads on 37.
   await expect(tv.locator('[data-testid="display-team"][data-leader="true"]')).toHaveAttribute("data-team", "Team 2");
 });
 
-test("undo and redo", async () => {
+test("undo, redo and confirmation for large deductions", async () => {
   await op.getByRole("button", { name: "Undo" }).click();
-  await expect(opScore("Late Llamas")).toHaveText("14");
   await expect(tvScore("Late Llamas")).toHaveAttribute("data-value", "14");
   await op.getByRole("button", { name: "Redo" }).click();
   await expect(tvScore("Late Llamas")).toHaveAttribute("data-value", "15");
   await expect(op.getByRole("button", { name: "Redo" })).toBeDisabled();
-});
 
-test("large deductions ask for confirmation", async () => {
   await op.getByLabel("Custom amount for Team 2").fill("60");
   await op.getByRole("button", { name: "Deduct custom amount from Team 2" }).click();
   await expect(op.getByRole("heading", { name: "Confirm deduction" })).toBeVisible();
   await op.getByRole("button", { name: "Cancel" }).click();
   await expect(opScore("Team 2")).toHaveText("37");
+});
 
-  await op.getByLabel("Custom amount for Team 2").fill("60");
-  await op.getByRole("button", { name: "Deduct custom amount from Team 2" }).click();
-  await op.getByRole("button", { name: "Deduct 60" }).click();
-  await expect(opScore("Team 2")).toHaveText("-23");
-  await expect(tvScore("Team 2")).toHaveAttribute("data-value", "-23");
-  await op.getByRole("button", { name: "Undo" }).click();
-  await expect(tvScore("Team 2")).toHaveAttribute("data-value", "37");
+test("a phone joins as a remote control with the link alone", async () => {
+  await phone.goto(remoteUrl);
+  await expect(phone.getByTestId("team-card")).toHaveCount(3);
+  await expect(phone.getByTestId("connection-status")).toContainText("Remote control");
+
+  await phone.getByRole("button", { name: "Add 10 to Red Rockets" }).click();
+  await expect(phone.locator('[data-team="Red Rockets"]').getByTestId("team-score")).toHaveText("14");
+  await expect(opScore("Red Rockets")).toHaveText("14", { timeout: 15_000 });
+  await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "14");
+
+  await phone.getByRole("button", { name: "Undo" }).click();
+  await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "4");
+  await phone.getByRole("button", { name: "Redo" }).click();
+  await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "14");
+
+  // The remote has no way to the operator pages, and its link allows scoring only.
+  await expect(phone.getByRole("link")).toHaveCount(0);
+  const api = remoteUrl.replace("/remote/", "/api/remote/");
+  const live = await (await phoneCtx.request.get(api)).json();
+  const gameId = live.live.game.id;
+  // The remote sees scores, not the operator's activity log or notes.
+  expect(live.live.recent).toEqual([]);
+  expect(JSON.stringify(live)).not.toContain("bonus points");
+  for (const forbidden of [
+    { type: "endGame" },
+    { type: "resetScores" },
+    { type: "removeTeam", teamId: live.live.teams[0].id },
+    { type: "renameGame", name: "Hacked" },
+    { type: "updateSettings", settings: { allowNegative: false } },
+    { type: "setDisplayView", view: "leaderboard" },
+  ]) {
+    const res = await phoneCtx.request.post(`${api}/commands`, { data: { gameId, commandId: crypto.randomUUID(), command: forbidden } });
+    expect(res.status(), forbidden.type).toBe(403);
+  }
+  // The display link is not a remote link.
+  expect((await phoneCtx.request.get(displayUrl.replace("/display/", "/api/remote/"))).status()).toBe(404);
 });
 
 test("the display recovers after losing its connection", async () => {
   await displayCtx.setOffline(true);
   await expect(tv.getByTestId("display")).toHaveAttribute("data-connection", "lost", { timeout: 15_000 });
   await expect(tv.getByRole("status")).toContainText("reconnecting");
-  // Last known scores stay on screen.
   await expect(tvScore("Team 2")).toHaveAttribute("data-value", "37");
 
-  // The operator keeps scoring meanwhile.
-  await op.getByRole("button", { name: "Add 10 to Red Rockets" }).click();
   await op.getByRole("button", { name: "Add 10 to Red Rockets" }).click();
   await expect(opScore("Red Rockets")).toHaveText("24");
-  await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "4");
+  await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "14");
 
   await displayCtx.setOffline(false);
   await expect(tv.getByTestId("display")).toHaveAttribute("data-connection", "ok", { timeout: 15_000 });
   await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "24");
+  // Catching up is not an entrance either.
+  await expect(tv.locator("[data-entering]")).toHaveCount(0);
 });
 
 test("the operator queues changes while offline and applies each once", async () => {
@@ -174,78 +252,143 @@ test("the operator queues changes while offline and applies each once", async ()
   await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "26");
 });
 
-test("rounds, team changes and settings while live", async () => {
-  await op.getByRole("button", { name: "Round options" }).click();
-  await op.getByPlaceholder("Name of the next round (optional)").fill("Music");
-  await op.getByRole("button", { name: "Start round 2" }).click();
-  await expect(tv.getByTestId("display-round")).toHaveText(/Round 2 · Music/i);
-  await op.getByRole("button", { name: "Add 5 to Team 2" }).click();
-  await expect(tvScore("Team 2")).toHaveAttribute("data-value", "42");
+test("the leaderboard button shows everyone from first to last on the big screen", async () => {
+  await op.getByRole("button", { name: "Leaderboard" }).click();
+  await expect(op.getByRole("button", { name: "Showing leaderboard" })).toHaveAttribute("aria-pressed", "true");
+  await expect(tv.getByTestId("display-leaderboard")).toBeVisible();
+  const rows = tv.getByTestId("leaderboard-row");
+  await expect(rows).toHaveCount(3);
+  // Team 2 has 37, Red Rockets 26, Late Llamas 15.
+  await expect(rows.nth(0)).toHaveAttribute("data-team", "Team 2");
+  await expect(rows.nth(1)).toHaveAttribute("data-team", "Red Rockets");
+  await expect(rows.nth(2)).toHaveAttribute("data-team", "Late Llamas");
 
+  // Scoring while the leaderboard is up reorders it.
+  await op.getByRole("button", { name: "Add 10 to Late Llamas" }).click();
+  await op.getByRole("button", { name: "Add 10 to Late Llamas" }).click();
+  await expect(rows.nth(1)).toHaveAttribute("data-team", "Late Llamas");
+  await expect(rows.nth(1).locator(".slot")).toHaveAttribute("data-value", "35");
+
+  await op.getByRole("button", { name: "Showing leaderboard" }).click();
+  await expect(tv.getByTestId("display-leaderboard")).toHaveCount(0);
+  await expect(tv.getByTestId("display-team")).toHaveCount(3);
+});
+
+test("a team added live makes an entrance and lands in its slot", async () => {
   await op.getByRole("button", { name: "Manage teams" }).click();
   await op.getByRole("button", { name: "Add team" }).click();
   await op.getByLabel("Team name").nth(3).fill("Green Giants");
+  await op.getByLabel("Entrance effect for Green Giants").selectOption("hero-landing");
   await op.getByLabel("Team name").nth(1).fill("Blue Bears");
   await op.getByRole("button", { name: "Save teams" }).click();
   await expect(op.getByTestId("team-card")).toHaveCount(4);
-  await expect(tv.getByTestId("display-team")).toHaveCount(4);
-  await expect(tvScore("Blue Bears")).toHaveAttribute("data-value", "42");
-  await expect(tvScore("Green Giants")).toHaveAttribute("data-value", "0");
 
+  // Only the new team animates in; the others stay put.
+  await expect(tv.locator('[data-entering="hero-landing"]')).toHaveCount(1);
+  await expect(tv.locator("[data-entering]")).toHaveCount(1);
+  await expectTilesAtRest(4);
+  await expect(tvScore("Blue Bears")).toHaveAttribute("data-value", "37");
+  await expect(tvScore("Green Giants")).toHaveAttribute("data-value", "0");
+});
+
+test("replaying entrances brings every team in and all effects end cleanly", async () => {
+  test.setTimeout(150_000);
+  // Grow to eight teams and give each a different effect.
+  const effects = ["hero-landing", "fly-in", "smash", "rocket", "teleport", "tornado", "dash", "punch"];
+  let snap = await command({ type: "addTeam", team: { name: "Team E", color: "#a855f7" } });
+  for (const name of ["Team F", "Team G", "Team H"]) snap = await command({ type: "addTeam", team: { name, color: "#06b6d4" } });
+  await expectTilesAtRest(8);
+  for (let i = 0; i < 8; i++) await command({ type: "updateTeam", teamId: snap.teams[i].id, entrance: effects[i] });
+  await tv.waitForTimeout(1500);
+
+  await op.getByRole("button", { name: "Replay team entrances" }).click();
+  await expect(tv.locator("[data-entering]")).toHaveCount(8);
+  for (const effect of effects) await expect(tv.locator(`[data-entering="${effect}"]`)).toHaveCount(1);
+  await expectTilesAtRest(8);
+
+  // Twelve to thirteen teams switches the board to ranked order; the newcomer still lands inside.
+  for (const name of ["Team I", "Team J", "Team K", "Team L"]) await command({ type: "addTeam", team: { name, color: "#f97316" } });
+  await expectTilesAtRest(12);
+  await command({ type: "addTeam", team: { name: "Team M", color: "#ec4899", entrance: "smash" } });
+  await expect(tv.locator("[data-entering]")).toHaveCount(1);
+  await expectTilesAtRest(13);
+
+  // Back to four for the rest of the run.
+  const live = await (await operatorCtx.request.get("/api/games/live")).json();
+  for (const t of live.live.teams.slice(4)) await command({ type: "removeTeam", teamId: t.id });
+  await expectTilesAtRest(4);
+});
+
+test("entrances stay off when animations are switched off", async () => {
+  await op.getByRole("button", { name: "Scoreboard settings" }).click();
+  await op.getByRole("switch", { name: /Animations/ }).uncheck({ force: true });
+  await op.getByRole("switch", { name: /Highlight the leader/ }).uncheck({ force: true });
+  await op.getByRole("button", { name: "Save settings" }).click();
+  await expect(tv.locator('[data-testid="display-team"][data-leader="true"]')).toHaveCount(0);
+  await op.getByRole("button", { name: "Replay team entrances" }).click();
+  await tv.waitForTimeout(2500);
+  await expect(tv.locator("[data-entering]")).toHaveCount(0);
+
+  await op.getByRole("button", { name: "Scoreboard settings" }).click();
+  await op.getByRole("switch", { name: /Animations/ }).check({ force: true });
+  await op.getByRole("button", { name: "Save settings" }).click();
+  // Removing a team with points is confirmed in the dialog.
   await op.getByRole("button", { name: "Manage teams" }).click();
   await op.getByRole("button", { name: "Remove Green Giants" }).click();
   await op.getByRole("button", { name: "Save and remove 1" }).click();
   await expect(tv.getByTestId("display-team")).toHaveCount(3);
-
-  await op.getByRole("button", { name: "Game settings" }).click();
-  await op.getByRole("switch", { name: /Highlight the leader/ }).uncheck({ force: true });
-  await op.getByRole("button", { name: "Save settings" }).click();
-  await expect(tv.locator('[data-testid="display-team"][data-leader="true"]')).toHaveCount(0);
 });
 
-test("state survives a browser refresh on both devices", async () => {
+test("state survives a browser refresh on every device", async () => {
   await op.reload();
-  await expect(opScore("Blue Bears")).toHaveText("42");
+  await expect(opScore("Blue Bears")).toHaveText("37");
   await expect(op.getByRole("button", { name: "Undo" })).toBeEnabled();
   await tv.reload();
   await expect(tvScore("Red Rockets")).toHaveAttribute("data-value", "26");
+  await expect(tv.locator("[data-entering]")).toHaveCount(0);
+  await phone.reload();
+  await expect(phone.locator('[data-team="Red Rockets"]').getByTestId("team-score")).toHaveText("26");
 });
 
-test("ending the game shows the winner and saves it to history", async () => {
-  await op.getByRole("button", { name: "End game" }).click();
-  await op.getByRole("button", { name: "End game and save" }).click();
+test("finishing shows the winner and saves it to history", async () => {
+  await op.getByRole("button", { name: "Finish" }).click();
+  await op.getByRole("button", { name: "Finish and save" }).click();
   await expect(op.getByRole("heading", { name: "Blue Bears" })).toBeVisible();
   await expect(tv.getByTestId("display-results")).toContainText("Winner");
   await expect(tv.getByTestId("display-results")).toContainText("Blue Bears");
+  await expect(phone.getByText("Nothing to score yet")).toBeVisible({ timeout: 15_000 });
 
   await op.getByRole("link", { name: "View full results" }).click();
   await expect(op.getByTestId("final-ranking").locator("li").first()).toContainText("Blue Bears");
-  await expect(op.getByTestId("final-ranking").locator("li").first()).toContainText("42");
-  await expect(op.getByText("Round by round")).toBeVisible();
-  await expect(op.getByRole("cell", { name: /Music/ })).toBeVisible();
-  await expect(op.getByTestId("event-log")).toContainText("bonus round");
+  await expect(op.getByTestId("final-ranking").locator("li").first()).toContainText("37");
+  await expect(op.getByText("Round by round")).toHaveCount(0);
+  await expect(op.getByTestId("event-log")).toContainText("bonus points");
   await expect(op.getByTestId("event-log")).toContainText("Undo");
-  await expect(op.getByText(/Removed during the game: Green Giants/)).toBeVisible();
+  await expect(op.getByText(/Removed along the way: .*Green Giants/)).toBeVisible();
 });
 
-test("a second game does not disturb the first one in history", async () => {
-  // Navigate inside the app (no reload), as an operator would.
+test("a new scoreboard brings every team onto the screen and leaves history untouched", async () => {
   await op.getByRole("link", { name: "Home" }).click();
-  await op.getByRole("link", { name: "New game" }).click();
-  await op.getByLabel("Game name").fill("Saturday Final");
-  await op.getByRole("button", { name: "Start game" }).click();
+  await op.getByRole("link", { name: "New scoreboard" }).click();
+  await op.getByLabel("Scoreboard name").fill("Saturday Final");
+  await op.getByRole("button", { name: "Start scoreboard" }).click();
   await expect(op.getByTestId("team-card")).toHaveCount(4);
-  await expect(tv.getByTestId("display-team")).toHaveCount(4, { timeout: 15_000 });
+
+  // The TV was showing the last winner; the new scoreboard's teams all make an entrance.
+  await expect(tv.locator("[data-entering]")).toHaveCount(4, { timeout: 15_000 });
+  await expectTilesAtRest(4);
+  await expect(phone.getByTestId("team-card")).toHaveCount(4, { timeout: 15_000 });
+
   await op.getByRole("button", { name: "Add 10 to Team 1" }).click();
   await op.getByRole("button", { name: "Add 10 to Team 3" }).click();
   await expect(tvScore("Team 3")).toHaveAttribute("data-value", "10");
-  await op.getByRole("button", { name: "End game" }).click();
-  await op.getByRole("button", { name: "End game and save" }).click();
+  await op.getByRole("button", { name: "Finish" }).click();
+  await op.getByRole("button", { name: "Finish and save" }).click();
   await expect(tv.getByTestId("display-results")).toContainText("draw", { ignoreCase: true });
 
   // The setup page was kept in the background; it must be usable again.
-  await op.getByRole("link", { name: "New game" }).click();
-  await expect(op.getByRole("button", { name: "Start game" })).toBeEnabled();
+  await op.getByRole("link", { name: "New scoreboard" }).click();
+  await expect(op.getByRole("button", { name: "Start scoreboard" })).toBeEnabled();
 
   await op.goto("/history");
   const rows = op.getByTestId("history-list").locator("li a");
@@ -255,16 +398,16 @@ test("a second game does not disturb the first one in history", async () => {
   await expect(rows.nth(1)).toContainText("Friday Quiz");
   await expect(rows.nth(1)).toContainText("Blue Bears");
 
-  await op.getByLabel("Search games").fill("rockets");
+  await op.getByLabel("Search history").fill("rockets");
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText("Friday Quiz");
-  await op.getByLabel("Search games").fill("");
+  await op.getByLabel("Search history").fill("");
   await op.getByRole("button", { name: "Drawn" }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText("Saturday Final");
 });
 
-test("backup downloads every game and restore never duplicates", async () => {
+test("backup downloads everything and restore never duplicates", async () => {
   await op.goto("/settings");
   const [download] = await Promise.all([op.waitForEvent("download"), op.getByRole("link", { name: "Download backup" }).click()]);
   const path = await download.path();
@@ -272,36 +415,29 @@ test("backup downloads every game and restore never duplicates", async () => {
   expect(backup.format).toBe("score-count-backup");
   expect(backup.games.map((g: { name: string }) => g.name).sort()).toEqual(["Friday Quiz", "Saturday Final"]);
   expect(backup.games.find((g: { name: string }) => g.name === "Friday Quiz").events.length).toBeGreaterThan(20);
+  // Passwords and sessions are not part of a backup.
+  expect(JSON.stringify(backup)).not.toMatch(/password|session/i);
 
   await op.getByTestId("restore-input").setInputFiles(path);
-  await expect(op.getByRole("status")).toContainText("Restored 0 games. 2 already here");
+  await expect(op.getByText("Restored 0 scoreboards. 2 already here")).toBeVisible();
 
-  await op.getByTestId("restore-input").setInputFiles({ name: "x.json", mimeType: "application/json", buffer: Buffer.from("{\"a\":1}") });
-  await expect(op.getByRole("status")).toContainText("not a valid Score Count backup");
+  await op.getByTestId("restore-input").setInputFiles({ name: "x.json", mimeType: "application/json", buffer: Buffer.from('{"a":1}') });
+  await expect(op.getByText("not a valid Score Count backup")).toBeVisible();
 });
 
-test("replacing the display link cuts off the old one", async () => {
-  await op.getByRole("button", { name: "Create a new link" }).click();
+test("replacing a link cuts off whoever was using the old one", async () => {
+  await op.getByRole("button", { name: "New big-screen link" }).click();
   await op.getByRole("button", { name: "Create new link" }).click();
   await expect(op.getByTestId("display-url")).not.toHaveText(displayUrl);
   await expect(tv.getByText("This display link is no longer valid")).toBeVisible({ timeout: 20_000 });
-  const fresh = (await op.getByTestId("display-url").innerText()).trim();
-  await tv.goto(fresh);
+  const freshDisplay = (await op.getByTestId("display-url").innerText()).trim();
+  await tv.goto(freshDisplay);
   await expect(tv.getByTestId("display-results")).toBeVisible();
-});
 
-test("locking signs the operator out", async () => {
-  await op.getByRole("button", { name: "Lock" }).click();
-  await expect(op).toHaveURL(/\/login/);
-  expect((await operatorCtx.request.get("/api/home")).status()).toBe(401);
-});
-
-test("signing in never redirects to another site", async ({ baseURL }) => {
-  await op.goto("/login?next=/%5Cevil.example");
-  await op.getByLabel("Passcode").fill(PASSCODE);
-  await op.getByRole("button", { name: "Unlock" }).click();
-  await expect(op.getByRole("link", { name: "New game" })).toBeVisible();
-  expect(op.url()).toBe(`${baseURL}/`);
+  await op.getByRole("button", { name: "New remote link" }).click();
+  await op.getByRole("button", { name: "Create new link" }).click();
+  await expect(phone.getByText("This remote link no longer works")).toBeVisible({ timeout: 20_000 });
+  expect((await phoneCtx.request.get(remoteUrl.replace("/remote/", "/api/remote/"))).status()).toBe(404);
 });
 
 test("the display endpoint exposes scores but not the adjustment log", async () => {
@@ -310,5 +446,5 @@ test("the display endpoint exposes scores but not the adjustment log", async () 
   const body = await res.json();
   expect(body.payload.teams.length).toBeGreaterThan(0);
   expect(body.payload.recent).toEqual([]);
-  expect(JSON.stringify(body)).not.toContain("bonus round");
+  expect(JSON.stringify(body)).not.toContain("bonus points");
 });

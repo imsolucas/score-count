@@ -115,7 +115,7 @@ export function SlotNumber({
 
   return (
     <span className={`slot ${className}`} style={style} role="img" aria-label={String(value)} data-value={value}>
-      {value < 0 && <span aria-hidden>−</span>}
+      {value < 0 && <span aria-hidden className="slot-minus" />}
       {digits.map((d, i) => {
         const place = digits.length - 1 - i; // 0 = units
         return (

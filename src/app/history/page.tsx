@@ -36,14 +36,14 @@ function HistoryList() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Game history</h1>
-        <p className="mt-1 text-sm text-muted">Every game is kept here. Starting a new game never removes an old one.</p>
+        <h1 className="text-2xl font-semibold tracking-tight">History</h1>
+        <p className="mt-1 text-sm text-muted">Every scoreboard is kept here. Starting a new one never removes an old one.</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-60 flex-1">
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-          <Input className="pl-9" placeholder="Search by game or team name" aria-label="Search games" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <Input className="pl-9" placeholder="Search by scoreboard or team name" aria-label="Search history" value={query} onChange={(e) => setQuery(e.target.value)} />
         </div>
         <div className="flex rounded-lg border border-line bg-panel p-1" role="group" aria-label="Filter by result">
           {(["all", "winner", "draw"] as const).map((f) => (
@@ -64,7 +64,7 @@ function HistoryList() {
       {games === null && !error && <p className="text-sm text-muted">Loading…</p>}
       {games !== null && shown.length === 0 && (
         <p className="rounded-2xl border border-dashed border-line px-6 py-12 text-center text-sm text-muted">
-          {games.length === 0 && !query ? "No games yet. Finished games will appear here." : "No games match."}
+          {games.length === 0 && !query ? "Nothing here yet. Finished scoreboards will appear here." : "Nothing matches."}
         </p>
       )}
 
@@ -82,19 +82,19 @@ function HistoryList() {
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <h2 className="truncate font-semibold">{g.name}</h2>
                     {g.status === "live" ? (
-                      <span className="rounded-full bg-bad/15 px-2 py-0.5 text-xs font-semibold uppercase tracking-wider text-bad">Live</span>
+                      <span className="rounded-full border-2 border-ink bg-hero-red px-2 py-0.5 text-xs font-extrabold uppercase tracking-wider text-paper">Live</span>
                     ) : (
                       <span className="rounded-full bg-panel-3 px-2 py-0.5 text-xs text-muted">{g.result?.kind === "draw" ? "Draw" : "Winner"}</span>
                     )}
                   </div>
                   <p className="mt-0.5 text-xs text-muted">
-                    {formatDateTime(g.endedAt ?? g.startedAt)} · {g.teams.length} teams · {g.rounds} round{g.rounds === 1 ? "" : "s"}
+                    {formatDateTime(g.endedAt ?? g.startedAt)} · {g.teams.length} teams
                   </p>
                   <ul className="mt-3 flex flex-wrap gap-1.5">
                     {ranked.map((t) => (
                       <li
                         key={t.id}
-                        className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${winners.has(t.id) ? "border-accent/50 bg-accent/10 text-text" : "border-line bg-bg text-muted"}`}
+                        className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs ${winners.has(t.id) ? "border-ink bg-accent text-text" : "border-line bg-bg text-muted"}`}
                       >
                         <TeamDot color={t.color} className="h-2 w-2" />
                         <span className="max-w-32 truncate">{t.name}</span>

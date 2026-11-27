@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
-import { History, Home, LogOut, Settings, Trophy } from "lucide-react";
-import { api } from "@/lib/client/api";
+import { usePathname } from "next/navigation";
+import { type ReactNode } from "react";
+import { History, Home, Settings, Trophy } from "lucide-react";
 
 const NAV = [
   { href: "/", label: "Home", icon: Home },
@@ -12,39 +11,18 @@ const NAV = [
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
-type Me = { operator: boolean; mode: "locked" | "open" | "unconfigured" };
-
-/** Page frame for every operator screen. Sends visitors without a session to the passcode page. */
+/** Page frame for every operator screen. There is no sign-in. */
 export function OperatorShell({ children, bare = false }: { children: ReactNode; bare?: boolean }) {
-  const router = useRouter();
   const pathname = usePathname();
-  const [me, setMe] = useState<Me | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    api<Me>("/api/auth/me")
-      .then((m) => {
-        if (!active) return;
-        if (!m.operator) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
-        else setMe(m);
-      })
-      .catch(() => active && setMe({ operator: true, mode: "locked" })); // offline: let the page show its own state
-    return () => {
-      active = false;
-    };
-  }, [router, pathname]);
-
-  if (!me) {
-    return <div className="flex flex-1 items-center justify-center text-sm text-muted">Loading…</div>;
-  }
   if (bare) return <>{children}</>;
 
   return (
     <div className="flex flex-1 flex-col">
-      <header className="border-b border-line bg-panel/60">
+      <header className="border-b-[3px] border-ink bg-accent">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-6 px-4">
-          <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
-            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-accent text-accent-ink">
+          <Link href="/" className="flex items-center gap-2 pt-0.5 font-display text-2xl uppercase leading-none">
+            <span className="-mt-0.5 flex h-8 w-8 items-center justify-center rounded-md border-2 border-ink bg-hero-red text-paper">
               <Trophy size={16} strokeWidth={2.5} />
             </span>
             Score Count
@@ -57,7 +35,7 @@ export function OperatorShell({ children, bare = false }: { children: ReactNode;
                   key={href}
                   href={href}
                   aria-current={active ? "page" : undefined}
-                  className={`flex h-9 items-center gap-2 rounded-lg px-3 text-sm transition ${active ? "bg-panel-3 text-text" : "text-muted hover:text-text"}`}
+                  className={`flex h-9 items-center gap-2 rounded-lg border-2 px-3 text-sm font-extrabold transition ${active ? "border-ink bg-paper text-text" : "border-transparent text-text hover:bg-sun-300"}`}
                 >
                   <Icon size={16} />
                   <span className="hidden sm:inline">{label}</span>
@@ -65,22 +43,9 @@ export function OperatorShell({ children, bare = false }: { children: ReactNode;
               );
             })}
           </nav>
-          {me.mode === "locked" && (
-            <button
-              type="button"
-              className="flex h-9 items-center gap-2 rounded-lg px-3 text-sm text-muted hover:text-text"
-              onClick={async () => {
-                await api("/api/auth/logout", { method: "POST" }).catch(() => {});
-                router.replace("/login");
-              }}
-            >
-              <LogOut size={16} />
-              <span className="hidden sm:inline">Lock</span>
-            </button>
-          )}
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">{children}</main>
+      <main className="sc-op-main mx-auto w-full max-w-6xl flex-1 px-4 py-8">{children}</main>
     </div>
   );
 }

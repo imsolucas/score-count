@@ -42,7 +42,7 @@ export function SettingsFields({ value, onChange }: { value: GameSettings; onCha
                 key={rule}
                 type="button"
                 aria-pressed={value.winRule === rule}
-                className={`h-11 rounded-lg border text-sm font-medium transition ${value.winRule === rule ? "border-accent bg-accent/10 text-accent" : "border-line bg-bg text-muted hover:text-text"}`}
+                className={`h-11 rounded-lg border-2 border-ink text-sm font-extrabold transition ${value.winRule === rule ? "bg-accent text-accent-ink" : "bg-panel text-muted hover:text-text"}`}
                 onClick={() => set("winRule", rule)}
               >
                 {rule === "highest" ? "Highest score" : "Lowest score"}

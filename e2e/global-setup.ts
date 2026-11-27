@@ -6,6 +6,6 @@ export default async function globalSetup() {
   if (!url) return;
   const db = await createPgDb(url);
   await migrate(db);
-  for (const table of ["games", "app_settings", "login_attempts", "display_clients"]) await db.query(`delete from ${table}`);
+  for (const table of ["games", "app_settings", "display_clients"]) await db.query(`delete from ${table}`);
   await db.close();
 }

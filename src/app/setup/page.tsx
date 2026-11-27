@@ -26,7 +26,7 @@ function SetupForm() {
         if (!active) return;
         setTeams(defaults.teams.map((t) => ({ ...t, key: crypto.randomUUID() })));
         setSettings(defaults.settings);
-        setName(`Game · ${new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`);
+        setName(`Scoreboard · ${new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`);
       })
       .catch((e: Error) => active && setError({ message: e.message }));
     return () => {
@@ -47,7 +47,7 @@ function SetupForm() {
         method: "POST",
         body: {
           name: name.trim(),
-          teams: teams.map((t) => ({ name: t.name.trim(), color: t.color, logo: t.logo ?? null })),
+          teams: teams.map((t) => ({ name: t.name.trim(), color: t.color, logo: t.logo ?? null, entrance: t.entrance ?? "random" })),
           settings,
         },
       });
@@ -57,7 +57,7 @@ function SetupForm() {
     } catch (err) {
       setBusy(false);
       setError({
-        message: err instanceof Error ? err.message : "Could not start the game",
+        message: err instanceof Error ? err.message : "Could not start the scoreboard",
         liveExists: err instanceof ApiFailure && err.code === "live_exists",
       });
     }
@@ -66,12 +66,12 @@ function SetupForm() {
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">New game</h1>
-        <p className="mt-1 text-sm text-muted">Everything here can still be changed while the game is running.</p>
+        <h1 className="text-2xl font-semibold tracking-tight">New scoreboard</h1>
+        <p className="mt-1 text-sm text-muted">Everything here can still be changed while the scoreboard is running.</p>
       </div>
 
       <Panel>
-        <Field label="Game name">
+        <Field label="Scoreboard name">
           <Input value={name} maxLength={LIMITS.nameMax} onChange={(e) => setName(e.target.value)} />
         </Field>
       </Panel>
@@ -79,7 +79,8 @@ function SetupForm() {
       <Panel>
         <h2 className="font-semibold">Teams</h2>
         <p className="mb-4 mt-1 text-sm text-muted">
-          {teams.length} teams. Drag the handle to change the order they appear in.
+          {teams.length} teams. Drag the handle to change the order. The drop-down picks how each team makes its entrance on the big
+          screen.
         </p>
         <TeamListEditor teams={teams} onChange={setTeams} />
       </Panel>
@@ -94,7 +95,7 @@ function SetupForm() {
           {error.message}{" "}
           {error.liveExists && (
             <Link href="/control" className="underline">
-              Open the live game
+              Open the live scoreboard
             </Link>
           )}
         </p>
@@ -102,7 +103,7 @@ function SetupForm() {
 
       <div className="flex items-center gap-3">
         <Button variant="primary" size="lg" disabled={!valid || busy} onClick={start}>
-          <Play size={18} /> {busy ? "Starting…" : "Start game"}
+          <Play size={18} /> {busy ? "Starting…" : "Start scoreboard"}
         </Button>
         {blank && <span className="text-sm text-muted">Every team needs a name.</span>}
       </div>

@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRight, History, Play, Plus, Settings, TriangleAlert } from "lucide-react";
+import { ArrowRight, History, Play, Plus, Settings } from "lucide-react";
 import { api } from "@/lib/client/api";
 import type { OperatorSnapshot } from "@/lib/shared/types";
-import { DisplayLinkCard } from "@/components/DisplayLinkCard";
+import { ConnectPanel } from "@/components/ConnectPanel";
 import { OperatorShell } from "@/components/OperatorShell";
 import { Panel, TeamDot } from "@/components/ui";
 
-type HomeData = { live: OperatorSnapshot | null; displayToken: string; authMode: "locked" | "open" | "unconfigured" };
+type HomeData = { live: OperatorSnapshot | null; displayToken: string; remoteToken: string };
 
 function Dashboard() {
   const [data, setData] = useState<HomeData | null>(null);
@@ -34,63 +34,51 @@ function Dashboard() {
 
   return (
     <div className="flex flex-col gap-6">
-      {data.authMode === "open" && (
-        <div className="flex items-start gap-3 rounded-xl border border-accent/30 bg-accent/10 px-4 py-3 text-sm text-accent">
-          <TriangleAlert size={18} className="mt-0.5 shrink-0" />
-          <span>
-            No passcode is set, so anyone who can reach this address can change scores. That is fine on your own computer; set{" "}
-            <code>OPERATOR_PASSCODE</code> before putting it online.
-          </span>
-        </div>
-      )}
-
       {live ? (
-        <Panel className="border-accent/40">
+        <Panel>
           <div className="flex flex-wrap items-center gap-3">
-            <span className="flex items-center gap-2 rounded-full bg-bad/15 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-bad">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-bad" /> Live
+            <span className="flex items-center gap-2 rounded-full border-2 border-ink bg-hero-red px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-paper">
+              <span className="h-2 w-2 rounded-full bg-paper motion-safe:animate-pulse" /> Live
             </span>
-            <h1 className="text-2xl font-semibold tracking-tight">{live.game.name}</h1>
-            <span className="text-sm text-muted">
-              Round {live.game.currentRound}
-              {live.game.roundName ? ` · ${live.game.roundName}` : ""}
-            </span>
+            <h1 className="pt-1 font-display text-4xl uppercase leading-none">{live.game.name}</h1>
           </div>
           <ul className="mt-5 flex flex-wrap gap-2">
             {live.teams.map((t) => (
               <li key={t.id} className="flex items-center gap-2 rounded-lg border border-line bg-bg px-3 py-2 text-sm">
                 <TeamDot color={t.color} />
                 <span className="max-w-40 truncate">{t.name}</span>
-                <span className="font-score text-lg font-bold tabular-nums">{t.score}</span>
+                <span className="font-score text-xl leading-none">{t.score}</span>
               </li>
             ))}
           </ul>
           <Link
             href="/control"
-            className="mt-6 inline-flex h-13 items-center gap-2 rounded-lg bg-accent px-6 font-semibold text-accent-ink hover:brightness-110"
+            className="mt-6 inline-flex h-13 items-center gap-2 rounded-xl border-[3px] border-ink bg-accent px-6 font-extrabold text-accent-ink shadow-pop-sm hover:bg-sun-300"
           >
-            <Play size={18} /> Continue game
+            <Play size={18} /> Open scoreboard
           </Link>
         </Panel>
       ) : (
         <Panel>
           <h1 className="text-2xl font-semibold tracking-tight">Ready when you are</h1>
-          <p className="mt-1 text-sm text-muted">Set up the teams, start the game, then open the display link on the big screen.</p>
+          <p className="mt-1 text-sm text-muted">Set up the teams, start the scoreboard, then connect the big screen below.</p>
           <Link
             href="/setup"
-            className="mt-6 inline-flex h-13 items-center gap-2 rounded-lg bg-accent px-6 font-semibold text-accent-ink hover:brightness-110"
+            className="mt-6 inline-flex h-13 items-center gap-2 rounded-xl border-[3px] border-ink bg-accent px-6 font-extrabold text-accent-ink shadow-pop-sm hover:bg-sun-300"
           >
-            <Plus size={18} /> New game
+            <Plus size={18} /> New scoreboard
           </Link>
         </Panel>
       )}
 
-      <DisplayLinkCard token={data.displayToken} displays={live?.displays} />
+      <Panel>
+        <ConnectPanel displayToken={data.displayToken} remoteToken={data.remoteToken} displays={live?.displays} />
+      </Panel>
 
       <div className="grid gap-4 sm:grid-cols-2">
         {[
-          { href: "/history", icon: History, title: "Game history", text: "Final results, round-by-round scores and every adjustment." },
-          { href: "/settings", icon: Settings, title: "Settings", text: "Default teams and scoring, display link, backup and restore." },
+          { href: "/history", icon: History, title: "History", text: "Final results and every score change from past scoreboards." },
+          { href: "/settings", icon: Settings, title: "Settings", text: "Password, default teams and scoring, links, backup and restore." },
         ].map(({ href, icon: Icon, title, text }) => (
           <Link key={href} href={href} className="group rounded-2xl border border-line bg-panel p-5 transition hover:border-muted/40">
             <div className="flex items-center gap-2 font-medium">

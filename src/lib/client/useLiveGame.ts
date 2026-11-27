@@ -17,12 +17,16 @@ const MAX_SERVER_RETRIES = 5;
  * command that is retried after a dropped connection is applied only once.
  * Score changes show immediately (optimistically) while they are in flight.
  */
-export function useLiveGame() {
+export function useLiveGame(remoteToken?: string) {
+  // With a remote-control link the same queue talks to the remote endpoints.
+  const stateUrl = remoteToken ? `/api/remote/${encodeURIComponent(remoteToken)}` : "/api/games/live";
   const [live, setLive] = useState<OperatorSnapshot | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [pending, setPending] = useState<Pending[]>([]);
   const [offline, setOffline] = useState(false);
   const [unauthorized, setUnauthorized] = useState(false);
+  /** The remote-control link was replaced or mistyped. */
+  const [invalidLink, setInvalidLink] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Server clock minus this device's clock, for the shared timer. */
   const [clockOffset, setClockOffset] = useState(0);
@@ -42,7 +46,7 @@ export function useLiveGame() {
 
   const refresh = useCallback(async () => {
     try {
-      const res = await api<{ live: OperatorSnapshot | null }>("/api/games/live");
+      const res = await api<{ live: OperatorSnapshot | null }>(stateUrl);
       if (queue.current.length > 0) return;
       // A finished game stays on screen until the operator leaves it.
       if (res.live || liveRef.current?.game.status !== "finished") accept(res.live);
@@ -50,10 +54,11 @@ export function useLiveGame() {
       setLoaded(true);
     } catch (err) {
       if (err instanceof ApiFailure && err.status === 401) setUnauthorized(true);
+      else if (err instanceof ApiFailure && err.code === "bad_token") setInvalidLink(true);
       else if (err instanceof ApiFailure && err.transient) setOffline(true);
       else setLoaded(true);
     }
-  }, [accept]);
+  }, [accept, stateUrl]);
 
   // The queue keeps draining even while this page is in the background, so a
   // change made just before navigating away is still delivered.
@@ -70,9 +75,9 @@ export function useLiveGame() {
         break;
       }
       try {
-        const snap = await api<OperatorSnapshot>(`/api/games/${gameId}/commands`, {
+        const snap = await api<OperatorSnapshot>(remoteToken ? `${stateUrl}/commands` : `/api/games/${gameId}/commands`, {
           method: "POST",
-          body: { commandId: head.id, command: head.command },
+          body: remoteToken ? { gameId, commandId: head.id, command: head.command } : { commandId: head.id, command: head.command },
         });
         queue.current = queue.current.slice(1);
         accept(snap);
@@ -94,6 +99,7 @@ export function useLiveGame() {
         queue.current = [];
         setOffline(false);
         if (failure?.status === 401) setUnauthorized(true);
+        else if (failure?.code === "bad_token") setInvalidLink(true);
         else setError(err instanceof Error ? err.message : "Command failed");
       }
       setPending([...queue.current]);
@@ -101,7 +107,7 @@ export function useLiveGame() {
     working.current = false;
     setPending([]);
     void refresh();
-  }, [accept, refresh]);
+  }, [accept, refresh, remoteToken, stateUrl]);
 
   const send = useCallback(
     (command: Command) => {
@@ -147,6 +153,7 @@ export function useLiveGame() {
     pendingCount: pending.length,
     offline,
     unauthorized,
+    invalidLink,
     error,
     clockOffset,
     clearError: () => setError(null),

@@ -1,6 +1,5 @@
 import { connection } from "next/server";
 import { ZodError } from "zod";
-import { requireOperator } from "./auth";
 import { AppError } from "./games";
 
 const NO_STORE = { "Cache-Control": "no-store, max-age=0" };
@@ -40,25 +39,34 @@ export async function handle(fn: () => Promise<Response>): Promise<Response> {
   }
 }
 
+/** Rejects state-changing requests whose Origin is another site. */
+export function sameOriginOnly(request: Request): void {
+  if (request.method === "GET" || request.method === "HEAD") return;
+  const origin = request.headers.get("origin");
+  const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+  if (origin && host) {
+    let originHost: string | null = null;
+    try {
+      originHost = new URL(origin).host;
+    } catch {
+      /* "null" or malformed origin */
+    }
+    if (originHost !== host) throw new AppError(403, "Cross-site request refused.", "forbidden");
+  }
+}
+
 /**
- * Authorises an operator request. For state-changing methods it also rejects
- * requests whose Origin is another site, on top of the SameSite cookie.
+ * Guard for operator requests. There is no sign-in: the operator pages are open
+ * to anyone who has the site address. Writes must still come from this site.
  */
 export async function operatorOnly(request: Request): Promise<void> {
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    const origin = request.headers.get("origin");
-    const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-    if (origin && host) {
-      let originHost: string | null = null;
-      try {
-        originHost = new URL(origin).host;
-      } catch {
-        /* "null" or malformed origin */
-      }
-      if (originHost !== host) throw new AppError(403, "Cross-site request refused.", "forbidden");
-    }
-  }
-  await requireOperator();
+  sameOriginOnly(request);
+}
+
+/** Forwards the sign-in library's cookies on one of our own responses. */
+export function withCookies(res: Response, cookies: string[]): Response {
+  for (const c of cookies) res.headers.append("Set-Cookie", c);
+  return res;
 }
 
 export function clientIp(request: Request): string {

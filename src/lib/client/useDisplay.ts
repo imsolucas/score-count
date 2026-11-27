@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { DisplayPayload } from "../shared/types";
+import { resolveEntrance, type DisplayPayload, type EntranceId } from "../shared/types";
 
 export type DisplayConnection = "connecting" | "ok" | "lost" | "invalid";
 
@@ -16,7 +16,17 @@ export type DisplayState = {
   rev: number;
   /** Net score change per team in this payload; empty unless it is a live change. */
   changes: { teamId: string; delta: number }[];
+  /**
+   * Teams making an entrance: a new scoreboard, a team added live, or a replay
+   * asked for by the operator. Never set on first load or after a gap.
+   */
+  entrances: Entrance[];
+  /** The `rev` at which `entrances` was last set. */
+  entranceRev: number;
 };
+
+export type Entrance = { teamId: string; effect: Exclude<EntranceId, "random">; delayMs: number };
+const ENTRANCE_STAGGER_MS = 380;
 
 const FAST_MS = 800; // game in progress
 const CALM_MS = 2000; // game in progress but nothing has changed for a while
@@ -26,8 +36,8 @@ const CALM_AFTER_MS = 15 * 60_000;
 const DORMANT_AFTER_MS = 2 * 3600_000;
 const DORMANT_MS = 15_000;
 const HEARTBEAT_MS = 15_000;
-/** A gap longer than this means we missed changes: catch up without animating. */
-const STALE_MS = 5000;
+/** A poll arriving this much later than planned means we missed changes: catch up without animating. */
+const LATE_MS = 4000;
 
 function clientId(): string {
   try {
@@ -48,7 +58,7 @@ function clientId(): string {
  * until it recovers.
  */
 export function useDisplay(token: string) {
-  const [state, setState] = useState<DisplayState>({ payload: null, live: false, rev: 0, changes: [] });
+  const [state, setState] = useState<DisplayState>({ payload: null, live: false, rev: 0, changes: [], entrances: [], entranceRev: 0 });
   const [connection, setConnection] = useState<DisplayConnection>("connecting");
   const [clockOffset, setClockOffset] = useState(0);
   const current = useRef<DisplayPayload | null>(null);
@@ -61,10 +71,12 @@ export function useDisplay(token: string) {
     let lastChange = Date.now();
     let lastBeat = 0;
     let failures = 0;
+    let planned = 0;
     let inFlight = false;
     const id = clientId();
 
     const schedule = (ms: number) => {
+      planned = ms;
       if (!stopped) timer = setTimeout(poll, ms);
     };
 
@@ -113,7 +125,18 @@ export function useDisplay(token: string) {
           }
           const sameGame =
             prev?.state === "game" && body.payload.state === "game" && prev.game.id === body.payload.game.id;
-          const live = sameGame && failures === 0 && finished - lastOk < STALE_MS;
+          const fresh = failures === 0 && lastOk > 0 && finished - lastOk < planned + LATE_MS;
+          const live = sameGame && fresh;
+          let entrances: Entrance[] = [];
+          if (prev && fresh && body.payload.state === "game" && body.payload.game.status === "live") {
+            const next = body.payload;
+            const everyone =
+              prev.state !== "game" || prev.game.id !== next.game.id || next.game.introSeq > prev.game.introSeq;
+            const known = new Set(prev.state === "game" ? prev.teams.map((t) => t.id) : []);
+            entrances = next.teams
+              .filter((t) => everyone || !known.has(t.id))
+              .map((t, i) => ({ teamId: t.id, effect: resolveEntrance(t.entrance, t.id), delayMs: i * ENTRANCE_STAGGER_MS }));
+          }
           const changes: DisplayState["changes"] = [];
           if (live && prev?.state === "game" && body.payload.state === "game" && body.payload.game.status === "live") {
             const before = new Map(prev.teams.map((t) => [t.id, t.score]));
@@ -126,7 +149,14 @@ export function useDisplay(token: string) {
           current.current = body.payload;
           lastChange = finished;
           setClockOffset(body.payload.serverNow - (started + finished) / 2);
-          setState((s) => ({ payload: body.payload, live, rev: s.rev + 1, changes }));
+          setState((s) => ({
+            payload: body.payload,
+            live,
+            rev: s.rev + 1,
+            changes,
+            entrances: entrances.length ? entrances : s.entrances,
+            entranceRev: entrances.length ? s.rev + 1 : s.entranceRev,
+          }));
         } else {
           const serverNow = Number(res.headers.get("X-Server-Now"));
           if (serverNow) setClockOffset(serverNow - (started + finished) / 2);

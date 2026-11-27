@@ -81,4 +81,10 @@ export const MIGRATIONS: string[][] = [
       last_seen timestamptz not null default now()
     )`,
   ],
+  // Per-team entrance effect, and what the audience display is showing.
+  [
+    `alter table game_teams add column entrance text not null default 'random'`,
+    `alter table games add column display_view text not null default 'board'`,
+    `alter table games add column intro_seq int not null default 0`,
+  ],
 ];

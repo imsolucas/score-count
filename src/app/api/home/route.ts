@@ -1,6 +1,5 @@
-import { authMode } from "@/lib/server/auth";
 import { getDb } from "@/lib/server/db";
-import { getDisplayToken, getLiveGameId, getOperatorSnapshot } from "@/lib/server/games";
+import { getDisplayToken, getLiveGameId, getOperatorSnapshot, getRemoteToken } from "@/lib/server/games";
 import { handle, json, operatorOnly } from "@/lib/server/http";
 
 /** Everything the home dashboard needs in one request. */
@@ -12,7 +11,7 @@ export function GET(request: Request) {
     return json({
       live: liveId ? await getOperatorSnapshot(db, liveId) : null,
       displayToken: await getDisplayToken(db),
-      authMode: authMode(),
+      remoteToken: await getRemoteToken(db),
     });
   });
 }

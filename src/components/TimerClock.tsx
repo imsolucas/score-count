@@ -5,10 +5,11 @@ import { formatClock, timerDisplayMs } from "@/lib/shared/ranking";
 import type { TimerState } from "@/lib/shared/types";
 
 /**
- * Renders the shared timer. Devices rarely agree on the time, so the caller
- * passes the measured difference between the server clock and this device.
+ * What the shared timer shows right now, in milliseconds. Devices rarely agree
+ * on the time, so the caller passes the measured difference between the server
+ * clock and this device.
  */
-export function TimerClock({ timer, clockOffset, className = "" }: { timer: TimerState; clockOffset: number; className?: string }) {
+export function useTimerMs(timer: TimerState, clockOffset: number): number {
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
     const tick = () => setNow(Date.now() + clockOffset);
@@ -17,8 +18,12 @@ export function TimerClock({ timer, clockOffset, className = "" }: { timer: Time
     const id = setInterval(tick, 200);
     return () => clearInterval(id);
   }, [timer, clockOffset]);
+  return timerDisplayMs(timer, now ?? timer.startedAt ?? 0);
+}
 
-  const ms = timerDisplayMs(timer, now ?? timer.startedAt ?? 0);
+/** Renders the shared timer as plain text. */
+export function TimerClock({ timer, clockOffset, className = "" }: { timer: TimerState; clockOffset: number; className?: string }) {
+  const ms = useTimerMs(timer, clockOffset);
   const done = timer.mode === "countdown" && ms <= 0;
   return (
     <span className={`tabular-nums ${done ? "text-bad" : ""} ${className}`}>

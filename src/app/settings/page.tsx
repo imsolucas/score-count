@@ -4,13 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { Download, RefreshCw, Upload } from "lucide-react";
 import { api } from "@/lib/client/api";
 import type { Defaults, GameSettings } from "@/lib/shared/types";
-import { DisplayLinkCard } from "@/components/DisplayLinkCard";
+import { ConnectPanel } from "@/components/ConnectPanel";
 import { OperatorShell } from "@/components/OperatorShell";
 import { SettingsFields } from "@/components/SettingsFields";
 import { TeamListEditor, type EditableTeam } from "@/components/TeamListEditor";
 import { Button, ConfirmDialog, Panel } from "@/components/ui";
 
-type SettingsData = { defaults: Defaults; displayToken: string; authMode: "locked" | "open" | "unconfigured" };
+type SettingsData = { defaults: Defaults; displayToken: string; remoteToken: string };
 type RestoreResult = { imported: number; skipped: number; notes: string[] };
 
 function SettingsView() {
@@ -19,7 +19,7 @@ function SettingsView() {
   const [settings, setSettings] = useState<GameSettings | null>(null);
   const [status, setStatus] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [restore, setRestore] = useState<{ kind: "ok" | "error"; text: string; notes?: string[] } | null>(null);
-  const [confirmToken, setConfirmToken] = useState(false);
+  const [confirmToken, setConfirmToken] = useState<null | "display" | "remote">(null);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -49,7 +49,7 @@ function SettingsView() {
         method: "PUT",
         body: { teams: teams.map((t) => ({ name: t.name.trim(), color: t.color })), settings },
       });
-      setStatus({ kind: "ok", text: "Defaults saved. They apply to the next new game." });
+      setStatus({ kind: "ok", text: "Defaults saved. They apply to the next new scoreboard." });
     } catch (e) {
       setStatus({ kind: "error", text: e instanceof Error ? e.message : "Could not save" });
     }
@@ -63,7 +63,7 @@ function SettingsView() {
       const res = await api<RestoreResult>("/api/backup/restore", { method: "POST", body: parsed });
       setRestore({
         kind: "ok",
-        text: `Restored ${res.imported} game${res.imported === 1 ? "" : "s"}. ${res.skipped} already here or skipped.`,
+        text: `Restored ${res.imported} scoreboard${res.imported === 1 ? "" : "s"}. ${res.skipped} already here or skipped.`,
         notes: res.notes,
       });
     } catch (e) {
@@ -78,13 +78,15 @@ function SettingsView() {
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="mt-1 text-sm text-muted">Defaults for new games, the display link, and backups.</p>
+        <p className="mt-1 text-sm text-muted">Defaults for new scoreboards, links, and backups.</p>
       </div>
+
+
 
       <Panel>
         <h2 className="font-semibold">Default teams</h2>
-        <p className="mb-4 mt-1 text-sm text-muted">New games start with these teams. Past games are not affected.</p>
-        <TeamListEditor teams={teams} onChange={setTeams} allowLogo={false} />
+        <p className="mb-4 mt-1 text-sm text-muted">New scoreboards start with these teams. Past ones are not affected.</p>
+        <TeamListEditor teams={teams} onChange={setTeams} allowLogo={false} allowEntrance={false} />
         <h2 className="mb-4 mt-8 font-semibold">Default scoring and display</h2>
         <SettingsFields value={settings} onChange={setSettings} />
         <div className="mt-6 flex items-center gap-3">
@@ -95,28 +97,31 @@ function SettingsView() {
         </div>
       </Panel>
 
-      <DisplayLinkCard token={data.displayToken} />
       <Panel>
-        <h2 className="font-semibold">Replace the display link</h2>
-        <p className="mt-1 text-sm text-muted">
-          Use this if the link was shared with someone who should no longer see the scoreboard. Screens using the old link stop updating.
-        </p>
-        <Button className="mt-4" onClick={() => setConfirmToken(true)}>
-          <RefreshCw size={16} /> Create a new link
-        </Button>
+        <h2 className="mb-5 font-semibold">Screens and remotes</h2>
+        <ConnectPanel displayToken={data.displayToken} remoteToken={data.remoteToken} />
+        <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-line pt-5">
+          <Button onClick={() => setConfirmToken("display")}>
+            <RefreshCw size={16} /> New big-screen link
+          </Button>
+          <Button onClick={() => setConfirmToken("remote")}>
+            <RefreshCw size={16} /> New remote link
+          </Button>
+          <span className="text-sm text-muted">Use these if a link reached someone it should not have. The old link stops working.</span>
+        </div>
       </Panel>
 
       <Panel>
         <h2 className="font-semibold">Backup and restore</h2>
         <p className="mt-1 text-sm text-muted">
-          A backup is one file containing every game, its teams, rounds and full score history. Restoring only adds games that are
-          missing; it never overwrites or deletes anything.
+          A backup is one file containing every scoreboard, its teams and full score history. Restoring only adds what is missing; it
+          never overwrites or deletes anything.
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <a
             href="/api/backup"
             download
-            className="inline-flex h-11 items-center gap-2 rounded-lg border border-line bg-panel-3 px-4 text-sm font-medium hover:bg-line"
+            className="inline-flex h-11 items-center gap-2 rounded-xl border-[3px] border-ink bg-panel px-4 text-sm font-extrabold shadow-pop-sm hover:bg-panel-2"
           >
             <Download size={16} /> Download backup
           </a>
@@ -148,29 +153,30 @@ function SettingsView() {
         )}
       </Panel>
 
-      <Panel>
-        <h2 className="font-semibold">Operator passcode</h2>
-        <p className="mt-1 text-sm text-muted">
-          {data.authMode === "locked"
-            ? "A passcode protects the operator pages. To change it, update OPERATOR_PASSCODE in the hosting settings and redeploy; everyone is signed out when it changes."
-            : "No passcode is set. On your own computer that is fine. Online, set OPERATOR_PASSCODE in the hosting settings before sharing the address."}
-        </p>
-      </Panel>
-
       <ConfirmDialog
-        open={confirmToken}
-        title="Create a new display link?"
-        message="The current link stops working straight away. You will need to open the new link on every screen."
+        open={confirmToken !== null}
+        title={confirmToken === "remote" ? "Create a new remote link?" : "Create a new big-screen link?"}
+        message={
+          confirmToken === "remote"
+            ? "Phones using the current link lose control straight away. Share the new QR code with your helpers."
+            : "The current link stops working straight away. You will need to open the new link on every screen."
+        }
         confirmLabel="Create new link"
         onConfirm={async () => {
+          const which = confirmToken;
           try {
-            const res = await api<{ displayToken: string }>("/api/settings/display-token", { method: "POST" });
-            setData((d) => (d ? { ...d, displayToken: res.displayToken } : d));
+            if (which === "remote") {
+              const res = await api<{ remoteToken: string }>("/api/settings/remote-token", { method: "POST" });
+              setData((d) => (d ? { ...d, remoteToken: res.remoteToken } : d));
+            } else {
+              const res = await api<{ displayToken: string }>("/api/settings/display-token", { method: "POST" });
+              setData((d) => (d ? { ...d, displayToken: res.displayToken } : d));
+            }
           } catch (e) {
             setStatus({ kind: "error", text: e instanceof Error ? e.message : "Could not create a new link" });
           }
         }}
-        onClose={() => setConfirmToken(false)}
+        onClose={() => setConfirmToken(null)}
       />
     </div>
   );

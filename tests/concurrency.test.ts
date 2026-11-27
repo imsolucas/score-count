@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { type Db } from "../src/lib/server/db";
 import { createGame, executeCommand, getGameDetail, listGames } from "../src/lib/server/games";
-import { MAX_FAILS_PER_IP, checkPasscode } from "../src/lib/server/passcode";
 import { DEFAULT_SETTINGS, TEAM_COLORS } from "../src/lib/shared/types";
 import { REAL_POSTGRES, openTestDb } from "./testDb";
 
@@ -26,7 +25,6 @@ describe.skipIf(!REAL_POSTGRES)("concurrency on real Postgres", () => {
   });
   beforeEach(async () => {
     await a.query("delete from games");
-    await a.query("delete from login_attempts");
   });
 
   const teams = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Team ${i + 1}`, color: TEAM_COLORS[i] }));
@@ -115,13 +113,4 @@ describe.skipIf(!REAL_POSTGRES)("concurrency on real Postgres", () => {
     expect(detail.events).toHaveLength(applied);
   });
 
-  it("holds the passcode limit against parallel guesses", async () => {
-    const outcomes = await Promise.all(
-      Array.from({ length: 40 }, (_, i) => checkPasscode(pick(i), `guess-${i}`, "the-real-passcode", "203.0.113.9")),
-    );
-    expect(outcomes.filter((o) => o === "wrong")).toHaveLength(MAX_FAILS_PER_IP);
-    expect(outcomes.filter((o) => o === "limited")).toHaveLength(40 - MAX_FAILS_PER_IP);
-    expect(await checkPasscode(a, "the-real-passcode", "the-real-passcode", "203.0.113.9")).toBe("limited");
-    expect(await checkPasscode(a, "the-real-passcode", "the-real-passcode", "198.51.100.4")).toBe("ok");
-  });
 });

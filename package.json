@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "preview": "next build && PGLITE_DIR=.data/pglite next start -p 3001",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",

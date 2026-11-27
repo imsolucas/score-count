@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Db, Queryable } from "./db";
 import { computeResult, rankTeams, timerElapsed } from "../shared/ranking";
 import {
@@ -9,6 +9,8 @@ import {
   type Command,
   type CreateGameInput,
   type Defaults,
+  type DisplayView,
+  type EntranceId,
   type DisplayPayload,
   type EventView,
   type GameDetail,
@@ -45,6 +47,8 @@ type GameRow = {
   started_at: Date;
   ended_at: Date | null;
   round_name?: string | null;
+  display_view: DisplayView;
+  intro_seq: number;
 };
 
 type TeamRow = {
@@ -56,6 +60,7 @@ type TeamRow = {
   score: number;
   final_rank: number | null;
   removed_at: Date | null;
+  entrance: EntranceId;
 };
 
 type EventRow = {
@@ -72,7 +77,7 @@ type EventRow = {
 };
 
 const TEAM_COLS = `id, name, color, case when logo is null then null else substr(md5(logo), 1, 8) end as logo_v,
-  position, score, final_rank, removed_at`;
+  position, score, final_rank, removed_at, entrance`;
 const EVENT_COLS = "id, seq, team_id, kind, delta, note, round_number, batch_id, state, created_at";
 const RECENT_EVENTS = 30;
 
@@ -96,6 +101,8 @@ function toGameView(g: GameRow): GameView {
     result: g.result,
     startedAt: ms(g.started_at),
     endedAt: g.ended_at ? ms(g.ended_at) : null,
+    displayView: g.display_view,
+    introSeq: g.intro_seq,
   };
 }
 
@@ -122,6 +129,7 @@ function toTeamViews(rows: TeamRow[], winRule: GameSettings["winRule"]): TeamVie
     position: t.position,
     score: t.score,
     rank: ranks.get(t.id) ?? 1,
+    entrance: t.entrance,
   }));
 }
 
@@ -193,15 +201,15 @@ export async function createGame(db: Db, input: CreateGameInput): Promise<string
       for (let i = 0; i < input.teams.length; i++) {
         const t = input.teams[i];
         await q.query(
-          "insert into game_teams (id, game_id, name, color, logo, position) values ($1, $2, $3, $4, $5, $6)",
-          [randomUUID(), id, t.name, t.color, t.logo ?? null, i],
+          "insert into game_teams (id, game_id, name, color, logo, position, entrance) values ($1, $2, $3, $4, $5, $6, $7)",
+          [randomUUID(), id, t.name, t.color, t.logo ?? null, i, t.entrance ?? "random"],
         );
       }
       await q.query("insert into rounds (game_id, number) values ($1, 1)", [id]);
     });
   } catch (err) {
     if (isUniqueViolation(err)) {
-      throw new AppError(409, "Another game is already live. End it before starting a new one.", "live_exists");
+      throw new AppError(409, "Another scoreboard is already live. Finish it before starting a new one.", "live_exists");
     }
     throw err;
   }
@@ -347,34 +355,13 @@ async function apply(ctx: Ctx, cmd: Command): Promise<void> {
       }
       return;
     }
-    case "nextRound": {
-      await q.query("update rounds set ended_at = now() where game_id = $1 and number = $2", [
-        game.id,
-        game.current_round,
-      ]);
-      game.current_round += 1;
-      await q.query("insert into rounds (game_id, number, name) values ($1, $2, $3)", [
-        game.id,
-        game.current_round,
-        cmd.name || null,
-      ]);
-      return;
-    }
-    case "renameRound": {
-      await q.query("update rounds set name = $1 where game_id = $2 and number = $3", [
-        cmd.name || null,
-        game.id,
-        game.current_round,
-      ]);
-      return;
-    }
     case "addTeam": {
       const teams = await activeTeams(q, game.id);
-      if (teams.length >= LIMITS.maxTeams) throw new AppError(400, `A game can have at most ${LIMITS.maxTeams} teams`);
+      if (teams.length >= LIMITS.maxTeams) throw new AppError(400, `A scoreboard can have at most ${LIMITS.maxTeams} teams`);
       const position = teams.reduce((m, t) => Math.max(m, t.position), -1) + 1;
       await q.query(
-        "insert into game_teams (id, game_id, name, color, logo, position) values ($1, $2, $3, $4, $5, $6)",
-        [cmd.id ?? randomUUID(), game.id, cmd.team.name, cmd.team.color, cmd.team.logo ?? null, position],
+        "insert into game_teams (id, game_id, name, color, logo, position, entrance) values ($1, $2, $3, $4, $5, $6, $7)",
+        [cmd.id ?? randomUUID(), game.id, cmd.team.name, cmd.team.color, cmd.team.logo ?? null, position, cmd.team.entrance ?? "random"],
       );
       return;
     }
@@ -383,9 +370,10 @@ async function apply(ctx: Ctx, cmd: Command): Promise<void> {
         `update game_teams set
            name = coalesce($3, name),
            color = coalesce($4, color),
-           logo = case when $5::boolean then $6 else logo end
+           logo = case when $5::boolean then $6 else logo end,
+           entrance = coalesce($7, entrance)
          where id = $1 and game_id = $2 and removed_at is null returning id`,
-        [cmd.teamId, game.id, cmd.name ?? null, cmd.color ?? null, cmd.logo !== undefined, cmd.logo ?? null],
+        [cmd.teamId, game.id, cmd.name ?? null, cmd.color ?? null, cmd.logo !== undefined, cmd.logo ?? null, cmd.entrance ?? null],
       );
       if (res.rows.length === 0) throw new AppError(404, "Team not found in this game", "team_not_found");
       return;
@@ -393,7 +381,7 @@ async function apply(ctx: Ctx, cmd: Command): Promise<void> {
     case "removeTeam": {
       const teams = await activeTeams(q, game.id);
       if (!teams.some((t) => t.id === cmd.teamId)) throw new AppError(404, "Team not found in this game", "team_not_found");
-      if (teams.length <= LIMITS.minTeams) throw new AppError(400, `A game needs at least ${LIMITS.minTeams} teams`);
+      if (teams.length <= LIMITS.minTeams) throw new AppError(400, `A scoreboard needs at least ${LIMITS.minTeams} teams`);
       await q.query("update game_teams set removed_at = now() where id = $1", [cmd.teamId]);
       return;
     }
@@ -414,7 +402,17 @@ async function apply(ctx: Ctx, cmd: Command): Promise<void> {
       return;
     }
     case "updateSettings": {
-      ctx.settings = gameSettingsSchema.parse({ ...settings, ...cmd.settings });
+      // Only keys that were actually sent change; everything else stays as it was.
+      const patch = Object.fromEntries(Object.entries(cmd.settings).filter(([, v]) => v !== undefined));
+      ctx.settings = gameSettingsSchema.parse({ ...settings, ...patch });
+      return;
+    }
+    case "setDisplayView": {
+      game.display_view = cmd.view;
+      return;
+    }
+    case "playIntro": {
+      game.intro_seq += 1;
       return;
     }
     case "timerSet": {
@@ -482,13 +480,14 @@ export async function executeCommand(
     if (fresh.rows.length > 0) {
       // Finished games are immutable. (A retried command that already ended the
       // game falls through the idempotency check above instead.)
-      if (game.status !== "live") throw new AppError(409, "This game has finished and can no longer be changed.", "finished");
+      if (game.status !== "live") throw new AppError(409, "This scoreboard has finished and can no longer be changed.", "finished");
 
       const ctx: Ctx = { q, game, settings: parseSettings(game.settings), commandId, seq: game.event_seq };
       await apply(ctx, command);
       await q.query(
         `update games set name = $2, status = $3, settings = $4::jsonb, version = version + 1, event_seq = $5,
            current_round = $6, timer = $7::jsonb, result = $8::jsonb,
+           display_view = $9, intro_seq = $10,
            ended_at = case when $3 = 'finished' then now() else null end
          where id = $1`,
         [
@@ -500,6 +499,8 @@ export async function executeCommand(
           game.current_round,
           game.timer ? JSON.stringify(game.timer) : null,
           game.result ? JSON.stringify(game.result) : null,
+          game.display_view,
+          game.intro_seq,
         ],
       );
     }
@@ -593,6 +594,7 @@ export async function getGameDetail(db: Db, gameId: string): Promise<GameDetail>
       position: t.position,
       score: t.score,
       rank: ranks.get(t.id) ?? 0,
+      entrance: t.entrance,
       removed: t.removed_at !== null,
       finalRank: t.final_rank,
     })),
@@ -654,6 +656,39 @@ export async function regenerateDisplayToken(db: Db): Promise<string> {
   const token = newToken();
   await setSetting(db, "displayToken", token);
   return token;
+}
+
+/**
+ * The token in the remote-control link. Anyone holding it can add and deduct
+ * points (and undo), but cannot reach setup, settings, history or backups.
+ */
+export async function getRemoteToken(db: Db): Promise<string> {
+  const existing = await getSetting<string>(db, "remoteToken");
+  if (existing) return existing;
+  await db.query("insert into app_settings (key, value) values ('remoteToken', $1::jsonb) on conflict (key) do nothing", [
+    JSON.stringify(newToken()),
+  ]);
+  return (await getSetting<string>(db, "remoteToken"))!;
+}
+
+export async function regenerateRemoteToken(db: Db): Promise<string> {
+  const token = newToken();
+  await setSetting(db, "remoteToken", token);
+  return token;
+}
+
+/** What a phone remote gets: scores and undo state, without the operator's activity log. */
+export function toRemoteSnapshot(snap: OperatorSnapshot): OperatorSnapshot {
+  return { ...snap, recent: [], displays: 0 };
+}
+
+export async function requireRemoteToken(db: Db, token: string): Promise<void> {
+  const real = await getSetting<string>(db, "remoteToken");
+  const a = Buffer.from(token);
+  const b = Buffer.from(real ?? "");
+  if (!real || a.length !== b.length || !timingSafeEqual(a, b)) {
+    throw new AppError(404, "This remote-control link is not valid.", "bad_token");
+  }
 }
 
 /** How long a finished game's result stays on the audience display. */

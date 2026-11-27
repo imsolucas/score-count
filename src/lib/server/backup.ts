@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Db } from "./db";
 import { computeResult } from "../shared/ranking";
 import { AppError, getDefaults, saveDefaults } from "./games";
-import { LIMITS, defaultsSchema, gameSettingsSchema } from "../shared/types";
+import { ENTRANCES, LIMITS, defaultsSchema, gameSettingsSchema } from "../shared/types";
 
 const iso = z.iso.datetime({ offset: true });
 const uuid = z.uuid();
@@ -42,6 +42,8 @@ const gameBackupSchema = z.object({
       score: z.number().int(),
       finalRank: z.number().int().nullable(),
       removedAt: iso.nullable(),
+      // Absent in backups made before entrance effects existed.
+      entrance: z.string().max(40).default("random"),
     }),
   ),
   rounds: z.array(
@@ -116,6 +118,7 @@ export async function exportBackup(db: Db): Promise<Backup> {
           score: t.score,
           finalRank: t.final_rank,
           removedAt: d(t.removed_at),
+          entrance: t.entrance,
         })),
       rounds: rounds
         .filter((r) => r.game_id === g.id)
@@ -161,6 +164,8 @@ function inconsistency(g: Backup["games"][number]): string | null {
   if (g.status === "finished" && !g.result) return "a finished game has no result";
   return null;
 }
+
+const known = (entrance: string) => (ENTRANCES.some((e) => e.id === entrance) ? entrance : "random");
 
 export type ImportResult = { imported: number; skipped: number; notes: string[] };
 
@@ -224,9 +229,9 @@ export async function importBackup(db: Db, raw: unknown, opts: { restoreDefaults
       );
       for (const t of g.teams) {
         await q.query(
-          `insert into game_teams (id, game_id, name, color, logo, position, score, final_rank, removed_at)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [t.id, g.id, t.name, t.color, t.logo, t.position, t.score, t.finalRank, t.removedAt],
+          `insert into game_teams (id, game_id, name, color, logo, position, score, final_rank, removed_at, entrance)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [t.id, g.id, t.name, t.color, t.logo, t.position, t.score, t.finalRank, t.removedAt, known(t.entrance)],
         );
       }
       for (const r of g.rounds) {

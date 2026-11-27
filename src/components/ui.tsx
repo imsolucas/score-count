@@ -3,18 +3,23 @@
 import { useEffect, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
-type Size = "sm" | "md" | "lg";
+type Size = "sm" | "md" | "lg" | "icon";
 
+/** The comic button: ink outline, solid offset shadow, and a press that collapses the shadow. */
+const POP =
+  "border-[3px] border-ink shadow-pop-sm active:translate-x-[3px] active:translate-y-[3px] active:shadow-none disabled:border-dashed disabled:bg-cloud disabled:text-muted disabled:shadow-none";
 const VARIANT: Record<Variant, string> = {
-  primary: "bg-accent text-accent-ink hover:brightness-110 font-semibold",
-  secondary: "bg-panel-3 text-text hover:bg-line border border-line",
-  ghost: "text-muted hover:text-text hover:bg-panel-2",
-  danger: "bg-bad/15 text-bad hover:bg-bad/25 border border-bad/30",
+  primary: `${POP} bg-accent text-accent-ink hover:bg-sun-300`,
+  secondary: `${POP} bg-panel text-text hover:bg-panel-2`,
+  ghost: "border-[3px] border-transparent text-text hover:bg-panel-2",
+  danger: `${POP} bg-hero-red text-paper hover:brightness-110`,
 };
 const SIZE: Record<Size, string> = {
   sm: "h-9 px-3 text-sm gap-1.5",
   md: "h-11 px-4 text-sm gap-2",
   lg: "h-13 px-6 text-base gap-2",
+  /** Square, icon only: give it an aria-label. */
+  icon: "h-11 w-11 p-0",
 };
 
 export function Button({
@@ -27,7 +32,7 @@ export function Button({
     <button
       type="button"
       {...props}
-      className={`inline-flex shrink-0 select-none items-center justify-center rounded-lg font-medium transition active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40 ${VARIANT[variant]} ${SIZE[size]} ${className}`}
+      className={`inline-flex shrink-0 select-none items-center justify-center rounded-xl font-extrabold transition-[transform,box-shadow,background-color] duration-75 disabled:pointer-events-none ${VARIANT[variant]} ${SIZE[size]} ${className}`}
     />
   );
 }
@@ -36,7 +41,7 @@ export function Input({ className = "", ...props }: InputHTMLAttributes<HTMLInpu
   return (
     <input
       {...props}
-      className={`h-11 w-full min-w-0 rounded-lg border border-line bg-bg px-3 text-sm text-text placeholder:text-muted/60 focus:border-accent focus:outline-none ${className}`}
+      className={`h-11 w-full min-w-0 rounded-lg border-2 border-ink bg-panel px-3 text-sm font-bold text-text placeholder:font-semibold placeholder:text-muted ${className}`}
     />
   );
 }
@@ -44,7 +49,7 @@ export function Input({ className = "", ...props }: InputHTMLAttributes<HTMLInpu
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="flex flex-col gap-1.5">
-      <span className="text-sm font-medium text-text">{label}</span>
+      <span className="text-sm font-extrabold text-text">{label}</span>
       {children}
       {hint && <span className="text-xs text-muted">{hint}</span>}
     </label>
@@ -65,7 +70,7 @@ export function Toggle({
   return (
     <label className="flex cursor-pointer items-start justify-between gap-4 py-2">
       <span className="flex flex-col">
-        <span className="text-sm font-medium">{label}</span>
+        <span className="text-sm font-extrabold">{label}</span>
         {hint && <span className="text-xs text-muted">{hint}</span>}
       </span>
       <span className="relative mt-0.5 inline-flex shrink-0">
@@ -76,15 +81,15 @@ export function Toggle({
           checked={checked}
           onChange={(e) => onChange(e.target.checked)}
         />
-        <span className="h-6 w-11 rounded-full bg-panel-3 transition peer-checked:bg-accent peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent" />
-        <span className="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition peer-checked:translate-x-5" />
+        <span className="h-7 w-12 rounded-full border-[3px] border-ink bg-cloud transition peer-checked:bg-add peer-focus-visible:outline-3 peer-focus-visible:outline-offset-3 peer-focus-visible:outline-sky-700" />
+        <span className="absolute left-[5px] top-[5px] h-[18px] w-[18px] rounded-full border-2 border-ink bg-paper transition peer-checked:translate-x-5" />
       </span>
     </label>
   );
 }
 
 export function Panel({ className = "", children }: { className?: string; children: ReactNode }) {
-  return <section className={`rounded-2xl border border-line bg-panel p-5 ${className}`}>{children}</section>;
+  return <section className={`rounded-2xl border-[3px] border-ink bg-panel p-5 shadow-[4px_4px_0_var(--color-ink)] ${className}`}>{children}</section>;
 }
 
 /** Modal built on the native dialog element (focus trap and Escape come for free). */
@@ -115,11 +120,11 @@ export function Dialog({
       onClick={(e) => {
         if (e.target === ref.current) onClose();
       }}
-      className={`m-auto w-[calc(100vw-2rem)] rounded-2xl border border-line bg-panel p-0 text-text shadow-2xl ${wide ? "max-w-3xl" : "max-w-md"}`}
+      className={`m-auto w-[calc(100vw-2rem)] overflow-visible rounded-2xl border-[3px] border-ink bg-panel p-0 text-text shadow-pop-lg ${wide ? "max-w-3xl" : "max-w-md"}`}
     >
       {open && (
         <div className="flex max-h-[85vh] flex-col">
-          <h2 className="border-b border-line px-6 py-4 text-lg font-semibold">{title}</h2>
+          <h2 className="rounded-t-[13px] border-b-[3px] border-ink bg-accent px-6 pb-2.5 pt-3.5 font-display text-2xl uppercase leading-none">{title}</h2>
           <div className="overflow-y-auto px-6 py-5">{children}</div>
         </div>
       )}
@@ -166,5 +171,5 @@ export function ConfirmDialog({
 }
 
 export function TeamDot({ color, className = "" }: { color: string; className?: string }) {
-  return <span className={`inline-block h-3 w-3 shrink-0 rounded-full ${className}`} style={{ background: color }} />;
+  return <span className={`inline-block h-3.5 w-3.5 shrink-0 rounded-full border-2 border-ink ${className}`} style={{ background: color }} />;
 }

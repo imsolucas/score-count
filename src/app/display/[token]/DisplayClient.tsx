@@ -1,16 +1,17 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Crown, Maximize, Trophy, WifiOff } from "lucide-react";
-import { ordinal, signed } from "@/lib/client/api";
-import { useDisplay } from "@/lib/client/useDisplay";
-import { leaderId } from "@/lib/shared/ranking";
-import type { Snapshot, TeamView } from "@/lib/shared/types";
+import { Crown, Maximize, Timer, WifiOff } from "lucide-react";
+import { ordinal } from "@/lib/client/api";
+import { useDisplay, type Entrance } from "@/lib/client/useDisplay";
+import { formatClock, leaderId } from "@/lib/shared/ranking";
+import type { Snapshot, TeamView, TimerState } from "@/lib/shared/types";
+import { actionFor, Burst, ComicCrown, ComicGround, onTeam } from "@/components/comic";
 import { Confetti } from "@/components/Confetti";
 import { SlotNumber } from "@/components/SlotNumber";
-import { TimerClock } from "@/components/TimerClock";
+import { useTimerMs } from "@/components/TimerClock";
 
 type Chip = { key: number; teamId: string; delta: number };
 
@@ -53,157 +54,336 @@ function useSize<T extends HTMLElement>() {
   return [ref, size] as const;
 }
 
+type Tier = "hero" | "standard" | "compact" | "dense";
+/** How much decoration a board can afford: fewer teams, bigger cards, more of the comic dressing. */
+const tierFor = (n: number): Tier => (n <= 4 ? "hero" : n <= 10 ? "standard" : n <= 20 ? "compact" : "dense");
+const GAP: Record<Tier, string> = { hero: "2.8vmin", standard: "2.2vmin", compact: "1.4vmin", dense: "1vmin" };
+
+/** Name size from its length, so long names shrink before they wrap or truncate. */
+function nameSize(len: number, tier: Tier, hasLogo: boolean): string {
+  const n = Math.max(len, 4);
+  // Small boards shrink a long name only so far, then truncate it: a name too small to read helps nobody.
+  if (tier === "dense") return `max(6.5cqw, min(15cqh, ${Math.min(9, 150 / n).toFixed(2)}cqw))`;
+  if (tier === "compact") return `max(4.5cqw, min(11.5cqh, ${Math.min(9, 290 / n).toFixed(2)}cqw))`;
+  // One line while it still fits at a readable size; past that, two smaller lines.
+  const room = hasLogo ? 0.78 : 1;
+  return n <= 24 ? `min(15cqh, ${((195 * room) / n).toFixed(2)}cqw)` : `min(9.5cqh, ${((360 * room) / n).toFixed(2)}cqw)`;
+}
+
+function Signed({ value }: { value: number }) {
+  return (
+    <>
+      <span className="sc-sign">{value > 0 ? "+" : "−"}</span>
+      {Math.abs(value)}
+    </>
+  );
+}
+
 function TeamTile({
   team,
   digits,
+  tier,
+  tilt,
   isLeader,
   showRank,
   animate,
   chips,
+  quickValues,
+  tookLeadAt,
 }: {
   team: TeamView;
   digits: number;
+  tier: Tier;
+  tilt: number;
   isLeader: boolean;
   showRank: boolean;
   animate: boolean;
   chips: Chip[];
+  quickValues: number[];
+  /** The update in which this team became the leader, so that one burst says so. */
+  tookLeadAt: number;
 }) {
+  const on = onTeam(team.color);
+  const inline = tier === "compact" || tier === "dense";
+  const rank =
+    showRank || isLeader ? (
+      <span key={isLeader ? "lead" : team.rank} className={`sc-rank ${isLeader ? "is-leading" : ""} ${animate ? "sc-pop" : ""}`}>
+        {isLeader && <Crown fill="currentColor" style={{ width: "1em", height: "1em", marginTop: "-0.12em" }} />}
+        {isLeader ? (inline ? "1st" : "Leading!") : ordinal(team.rank)}
+      </span>
+    ) : null;
+
   return (
     <div
       data-testid="display-team"
       data-team={team.name}
       data-leader={isLeader ? "true" : undefined}
-      className="relative flex h-full w-full flex-col overflow-hidden transition-[box-shadow,border-color] duration-500"
-      style={{
-        containerType: "size",
-        borderRadius: "1.6vmin",
-        border: `0.35vmin solid ${isLeader ? team.color : "var(--color-line)"}`,
-        background: `linear-gradient(180deg, color-mix(in srgb, ${team.color} ${isLeader ? 30 : 16}%, var(--color-panel)) 0%, var(--color-panel) 75%)`,
-        boxShadow: isLeader ? `0 0 5vmin -1vmin ${team.color}` : "none",
-      }}
+      data-tier={tier}
+      data-dark={on.dark ? "" : undefined}
+      className="sc-tile"
+      style={{ "--team": team.color, "--on-team": on.color, "--tilt": `${tilt}deg` } as CSSProperties}
     >
-      <div style={{ height: "1.4cqh", minHeight: 4, background: team.color }} />
-      <div className="flex min-h-0 flex-1 flex-col items-center" style={{ padding: "4cqh 4cqw" }}>
-        <div className="flex w-full items-center justify-center" style={{ gap: "2cqw", minHeight: "16cqh" }}>
-          {team.logoV && (
+      {/* Leader: a spinning sunburst panel behind the card. Shape and motion, never colour alone. */}
+      {isLeader && <span aria-hidden className="sc-halo" />}
+      <div className="sc-card">
+        <div className="sc-name-row">
+          {inline && rank}
+          {team.logoV && !inline && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={`/api/logo/${team.id}?v=${team.logoV}`}
-              alt=""
-              className="shrink-0 rounded-[18%] bg-white/5 object-contain"
-              style={{ height: "min(14cqh, 16cqw)", width: "min(14cqh, 16cqw)" }}
-            />
+            <img src={`/api/logo/${team.id}?v=${team.logoV}`} alt="" className="sc-logo" />
           )}
           <h2
-            className="min-w-0 text-balance text-center font-semibold uppercase leading-[1.05] tracking-wide"
+            className="sc-name"
             style={{
-              fontSize: "min(8.5cqh, 9.5cqw)",
-              display: "-webkit-box",
-              WebkitLineClamp: 2,
-              WebkitBoxOrient: "vertical",
-              overflow: "hidden",
+              fontSize: nameSize(team.name.length, tier, !!team.logoV),
+              // Names sized for one line stay on one line and end in "…" rather than lose half a second line.
+              WebkitLineClamp: inline || team.name.length > 24 ? undefined : 1,
             }}
           >
             {team.name}
           </h2>
         </div>
 
-        <div className="relative flex min-h-0 flex-1 items-center justify-center">
+        {/* The score is always ink on a paper plate, whatever colour the team picked. */}
+        <div className="sc-plate">
+          <span aria-hidden className="sc-plate-burst" />
           <SlotNumber
             value={team.score}
             animate={animate}
-            className="font-score font-bold"
-            // Sized from the card itself so it is as large as the layout allows.
-            style={{ fontSize: `min(52cqh, ${Math.round(165 / Math.max(digits, 2))}cqw)` }}
+            className="relative font-score"
+            // One size for every card on the board, as large as the widest score allows.
+            style={{ fontSize: `min(${inline ? 78 : 62}cqh, ${Math.round(141 / Math.max(digits, 2))}cqw)` }}
           />
         </div>
 
-        <div
-          className="flex items-center justify-center font-semibold uppercase tracking-widest"
-          style={{ fontSize: "min(5.5cqh, 6cqw)", minHeight: "8cqh", gap: "1.5cqw", color: isLeader ? team.color : "var(--color-muted)" }}
-        >
-          {isLeader && <Crown style={{ width: "1.1em", height: "1.1em" }} />}
-          {showRank ? (isLeader ? "Leading" : ordinal(team.rank)) : isLeader ? "Leading" : " "}
-        </div>
+        {!inline && <div className="sc-foot">{rank}</div>}
       </div>
-      {/* Change chip: pops up in the corner so it never covers the name or score. */}
+      {isLeader && <ComicCrown className="sc-crown" />}
+
+      {/* The moment: an action word and the change, hung on a corner so it never covers a digit. */}
       <AnimatePresence>
-        {chips.map((c) => (
-          <motion.span
-            key={c.key}
-            initial={{ opacity: 0, y: "60%", scale: 0.7 }}
-            animate={{ opacity: 1, y: "0%", scale: 1 }}
-            exit={{ opacity: 0, y: "-60%" }}
-            transition={{ duration: 0.4, ease: "easeOut" }}
-            className="absolute whitespace-nowrap font-score font-bold leading-none"
-            style={{
-              right: "3.5cqw",
-              bottom: "3.5cqh",
-              fontSize: "min(10cqh, 11cqw)",
-              padding: "0.18em 0.45em",
-              borderRadius: "0.35em",
-              background: c.delta > 0 ? "var(--color-good)" : "var(--color-bad)",
-              color: "#06110c",
-            }}
-          >
-            {signed(c.delta)}
-          </motion.span>
-        ))}
+        {chips.map((c) => {
+          const rev = Math.floor(c.key / 1000);
+          const act = isLeader && tookLeadAt === rev && c.delta !== 0 ? { kind: "boom" as const, word: "New leader!" } : actionFor(c.delta, quickValues, rev);
+          const soft = act.kind === "oops";
+          return (
+            <motion.span
+              key={c.key}
+              className={`sc-moment ${soft ? "is-oops" : ""}`}
+              initial={soft ? { opacity: 0, y: "-14%", scale: 0.9 } : { opacity: 0, scale: 0.2, rotate: -24 }}
+              animate={{ opacity: 1, y: "0%", scale: 1, rotate: 0 }}
+              exit={{ opacity: 0 }}
+              transition={soft ? { duration: 0.32, ease: "easeOut" } : { type: "spring", stiffness: 520, damping: 17 }}
+            >
+              <Burst kind={act.kind}>
+                <span className="sc-burst-word" style={act.word.length > 8 ? { fontSize: "0.7em" } : undefined}>
+                  {act.word}
+                </span>
+                <span className={`sc-burst-delta ${c.delta < 0 ? "is-neg" : ""}`}>
+                  <Signed value={c.delta} />
+                </span>
+              </Burst>
+            </motion.span>
+          );
+        })}
       </AnimatePresence>
     </div>
   );
 }
 
-function Board({ snap, animate, chips, clockOffset }: { snap: Snapshot; animate: boolean; chips: Chip[]; clockOffset: number }) {
+/** Milliseconds into each effect at which the team hits the ground, for those that do. */
+const IMPACT_MS: Partial<Record<Entrance["effect"], number>> = { "hero-landing": 495, smash: 884, punch: 495 };
+const ENTRANCE_MS: Record<Entrance["effect"], number> = {
+  "hero-landing": 900,
+  "fly-in": 1150,
+  smash: 1300,
+  rocket: 1000,
+  teleport: 850,
+  tornado: 1150,
+  dash: 750,
+  punch: 900,
+};
+
+/** The one ink block on the display. It turns red for the last ten seconds of a countdown. */
+function DisplayTimer({ timer, clockOffset }: { timer: TimerState; clockOffset: number }) {
+  const ms = useTimerMs(timer, clockOffset);
+  // Red for the last ten seconds of a countdown; it only throbs while the clock is actually running.
+  const urgent = timer.mode === "countdown" && ms <= 10_000;
+  const throb = urgent && timer.running && ms > 0;
+  return (
+    <span className={`sc-timer ${urgent ? "is-urgent" : ""} ${throb ? "is-throbbing" : ""}`} role="timer">
+      <Timer strokeWidth={2.6} style={{ width: "0.62em", height: "0.62em" }} />
+      <span>{formatClock(ms, timer.mode === "countdown" ? "ceil" : "floor")}</span>
+    </span>
+  );
+}
+
+function Header({ snap, clockOffset, label }: { snap: Snapshot; clockOffset: number; label?: string }) {
+  const { game } = snap;
+  return (
+    <header className="relative z-10 flex shrink-0 items-center justify-between" style={{ height: "9vh", gap: "3vw", padding: "0 0.6vw" }}>
+      <h1 className="sc-title">{game.name}</h1>
+      <div className="flex shrink-0 items-center" style={{ gap: "2.4vw" }}>
+        {label && <span className="sc-bubble">{label}</span>}
+        {game.settings.showTimer && game.timer && <DisplayTimer timer={game.timer} clockOffset={clockOffset} />}
+      </div>
+    </header>
+  );
+}
+
+/** Everyone from first to last, as a ranked list. */
+function Leaderboard({ snap, animate, clockOffset }: { snap: Snapshot; animate: boolean; clockOffset: number }) {
+  const { game, teams } = snap;
+  const ranked = [...teams].sort((a, b) => a.rank - b.rank || a.position - b.position);
+  const cols = ranked.length > 8 ? 2 : 1;
+  const rows = Math.ceil(ranked.length / cols);
+  const scores = ranked.map((t) => t.score);
+  const lo = Math.min(...scores, 0);
+  const span = Math.max(...scores, 0) - lo || 1;
+  const leader = game.settings.showLeader ? leaderId(teams, game.settings.winRule) : null;
+  const tight = rows > 10;
+
+  return (
+    <div className="flex h-full flex-col" style={{ padding: "2.4vmin", gap: "2vmin" }} data-testid="display-leaderboard">
+      <Header snap={snap} clockOffset={clockOffset} label="Leaderboard" />
+      <ol
+        className="grid min-h-0 flex-1"
+        style={{
+          gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+          gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+          gridAutoFlow: "column",
+          gap: tight ? "0.9vmin 2.4vmin" : "1.5vmin 2.8vmin",
+          paddingRight: "1vmin",
+          paddingBottom: "1vmin",
+        }}
+      >
+        {ranked.map((t, i) => {
+          const on = onTeam(t.color);
+          const lead = leader === t.id;
+          return (
+            <motion.li
+              key={t.id}
+              layout={animate}
+              initial={animate ? { opacity: 0, x: "-6vw" } : false}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ layout: { type: "spring", stiffness: 260, damping: 30 }, default: { delay: i * 0.06, duration: 0.4, ease: "easeOut" } }}
+              data-testid="leaderboard-row"
+              data-team={t.name}
+              data-leader={lead ? "true" : undefined}
+              data-dark={on.dark ? "" : undefined}
+              className={`sc-row ${tight ? "is-tight" : ""}`}
+              style={{ "--team": t.color, "--on-team": on.color } as CSSProperties}
+            >
+              {/* How far each team has come, as a strip along the bottom edge. */}
+              <span aria-hidden className="sc-row-bar" style={{ "--p": Math.max(0.015, (t.score - lo) / span) } as CSSProperties} />
+              <span className="sc-row-rank">{t.rank}</span>
+              {t.logoV && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={`/api/logo/${t.id}?v=${t.logoV}`} alt="" className="sc-row-logo" />
+              )}
+              <span className="sc-row-name">{t.name}</span>
+              {lead && <ComicCrown className="sc-row-crown" />}
+              <SlotNumber value={t.score} animate={animate} className="relative shrink-0 font-score" style={{ fontSize: "min(74cqh, 9cqw)", padding: "0 3cqw 0 2cqw" }} />
+            </motion.li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+function Board({
+  snap,
+  animate,
+  chips,
+  rev,
+  clockOffset,
+  entrances,
+  entranceKey,
+}: {
+  snap: Snapshot;
+  animate: boolean;
+  chips: Chip[];
+  rev: number;
+  clockOffset: number;
+  entrances: Entrance[];
+  entranceKey: number;
+}) {
   const { game, teams } = snap;
   const [ref, size] = useSize<HTMLDivElement>();
+  const tier = tierFor(teams.length);
   const ordered =
     teams.length >= RANKED_FROM ? [...teams].sort((a, b) => a.rank - b.rank || a.position - b.position) : teams;
   const digits = Math.max(...teams.map((t) => String(Math.abs(t.score)).length + (t.score < 0 ? 1 : 0)), 1);
-  const { cols, rows } = size.width > 0 ? chooseGrid(teams.length, size.width, size.height, digits) : { cols: teams.length, rows: 1 };
+  // Plan the grid for at least three digits, so it does not reshuffle while early scores grow from 0 to 100.
+  const { cols, rows } =
+    size.width > 0 ? chooseGrid(teams.length, size.width, size.height, Math.max(digits, 3)) : { cols: teams.length, rows: 1 };
   const leader = game.settings.showLeader ? leaderId(teams, game.settings.winRule) : null;
-  const gap = "1.4vmin";
+  // Remember the update in which the lead changed hands (adjusting state during render).
+  const [lead, setLead] = useState({ id: leader, rev: -1 });
+  if (lead.id !== leader) setLead({ id: leader, rev });
+  const gap = GAP[tier];
+  const entering = new Map(entrances.map((e) => [e.teamId, e]));
+  // One jolt of the whole board for each heavy landing.
+  const quakes = entrances
+    .filter((e) => e.effect === "smash" || e.effect === "hero-landing")
+    .map((e) => `fx-quake ${e.effect === "smash" ? 420 : 300}ms ease-out ${e.delayMs + IMPACT_MS[e.effect]!}ms`)
+    .join(", ");
 
   return (
-    <div className="flex h-full flex-col" style={{ padding: "2vmin", gap: "1.6vmin" }}>
-      <header className="flex shrink-0 items-center justify-between" style={{ height: "7vh", gap: "3vw" }}>
-        <h1 className="min-w-0 truncate font-semibold uppercase tracking-[0.12em]" style={{ fontSize: "3.6vh" }}>
-          {game.name}
-        </h1>
-        <div className="flex shrink-0 items-center" style={{ gap: "3vw" }}>
-          <span className="font-medium uppercase tracking-[0.16em] text-muted" style={{ fontSize: "2.6vh" }} data-testid="display-round">
-            Round {game.currentRound}
-            {game.roundName ? ` · ${game.roundName}` : ""}
-          </span>
-          {game.settings.showTimer && game.timer && (
-            <span className="rounded-[1vh] border border-line bg-panel font-score font-bold" style={{ fontSize: "5vh", padding: "0 1.6vh", lineHeight: 1.25 }}>
-              <TimerClock timer={game.timer} clockOffset={clockOffset} />
-            </span>
-          )}
-        </div>
-      </header>
+    <div className="flex h-full flex-col" style={{ padding: "2.4vmin", gap: "2.4vmin" }}>
+      <Header snap={snap} clockOffset={clockOffset} />
 
-      <div ref={ref} className="flex min-h-0 flex-1 flex-wrap content-center justify-center" style={{ gap }}>
-        {ordered.map((t) => (
-          <motion.div
-            key={t.id}
-            layout={animate}
-            transition={{ type: "spring", stiffness: 260, damping: 30 }}
-            style={{
-              width: `calc((100% - ${cols - 1} * ${gap}) / ${cols})`,
-              height: `calc((100% - ${rows - 1} * ${gap}) / ${rows})`,
-            }}
-          >
-            <TeamTile
-              team={t}
-              digits={digits}
-              isLeader={leader === t.id}
-              showRank={game.settings.showRanks}
-              animate={animate}
-              chips={chips.filter((c) => c.teamId === t.id)}
-            />
-          </motion.div>
-        ))}
+      {/* The measured element stays put; only the inner wrapper is restarted for a quake. */}
+      <div ref={ref} className="min-h-0 flex-1" style={{ padding: "0 1.2vmin 1.4vmin 0.4vmin" }}>
+        <div
+          key={quakes ? `q${entranceKey}` : "still"}
+          className="flex h-full flex-wrap content-center justify-center"
+          style={{ gap, animation: quakes || undefined }}
+        >
+          {ordered.map((t, i) => {
+            const ent = entering.get(t.id);
+            const impact = ent ? IMPACT_MS[ent.effect] : undefined;
+            return (
+              // Three transforms, three owners: Motion moves the seat, the entrance moves .enter, the card owns its tilt.
+              <motion.div
+                key={t.id}
+                layout={animate}
+                transition={{ type: "spring", stiffness: 260, damping: 30 }}
+                className="relative"
+                style={{
+                  width: `calc((100% - ${cols - 1} * ${gap}) / ${cols})`,
+                  height: `calc((100% - ${rows - 1} * ${gap}) / ${rows})`,
+                  zIndex: ent ? 2 : leader === t.id ? 1 : undefined,
+                }}
+              >
+                <div
+                  // A new key restarts the effect when the operator replays the entrances.
+                  key={ent ? `enter-${entranceKey}` : "still"}
+                  className={ent ? `enter enter-${ent.effect}` : "h-full"}
+                  style={ent ? { animationDelay: `${ent.delayMs}ms` } : undefined}
+                  data-entering={ent?.effect}
+                >
+                  <TeamTile
+                    team={t}
+                    digits={digits}
+                    tier={tier}
+                    tilt={tier === "hero" || tier === "standard" ? (i % 2 ? 0.75 : -0.75) : 0}
+                    isLeader={leader === t.id}
+                    showRank={game.settings.showRanks}
+                    animate={animate}
+                    chips={chips.filter((c) => c.teamId === t.id)}
+                    quickValues={game.settings.quickValues}
+                    tookLeadAt={lead.id === t.id ? lead.rev : -1}
+                  />
+                </div>
+                {ent && impact !== undefined && (
+                  <span key={`ring-${entranceKey}`} aria-hidden className="fx-ring" style={{ color: "var(--color-ink)", animationDelay: `${ent.delayMs + impact}ms` }} />
+                )}
+              </motion.div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -214,82 +394,110 @@ function Results({ snap, celebrate }: { snap: Snapshot; celebrate: boolean }) {
   const winners = teams.filter((t) => game.result?.teamIds.includes(t.id));
   const draw = game.result?.kind === "draw";
   const ranked = [...teams].sort((a, b) => a.rank - b.rank || a.position - b.position);
-  const rest = ranked.filter((t) => !winners.includes(t)).slice(0, 8);
-  const tint = winners[0]?.color ?? "#f6b73c";
+  const restAll = ranked.filter((t) => !winners.includes(t));
+  const rest = restAll.slice(0, 8);
+  const k = winners.length;
+  // Above eight winners (a game ended at 0–0, say) banners give way to a wrap of name pills that holds all 40.
+  const many = k > 8;
+  const bannerRows = k > 4 ? 2 : 1;
+  const cols = Math.ceil(k / bannerRows);
+  const longList = rest.length > 4;
+  const cap = (k === 1 ? 19 : k === 2 ? 12 : bannerRows === 1 ? 9 : 6) * (longList ? 0.8 : 1);
+  const widthVw = k === 1 ? 78 : 84 / cols - 7;
 
   return (
-    <div
-      data-testid="display-results"
-      className="relative flex h-full flex-col items-center justify-center overflow-hidden text-center"
-      style={{ padding: "4vmin", background: `radial-gradient(ellipse at 50% 35%, color-mix(in srgb, ${tint} 28%, var(--color-bg)) 0%, var(--color-bg) 65%)` }}
-    >
-      {celebrate && <Confetti colors={[...winners.map((t) => t.color), "#ffffff", "#f6b73c"]} />}
+    <div data-testid="display-results" className={`sc-win ${longList ? "has-long-list" : ""}`}>
+      <ComicGround win />
+      {celebrate && <Confetti colors={[...winners.map((t) => t.color), "#ffffff", "#e3262b", "#2fb4ff"]} />}
       <motion.div
         initial={celebrate ? { opacity: 0, scale: 0.85 } : false}
         animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-        className="flex flex-col items-center"
+        transition={{ duration: 0.5, ease: [0.3, 1.4, 0.5, 1] }}
+        className="sc-win-body"
       >
-        <Trophy style={{ width: "9vh", height: "9vh", color: "var(--color-accent)" }} />
-        <p className="font-semibold uppercase tracking-[0.4em] text-accent" style={{ fontSize: "4vh", marginTop: "2vh" }}>
-          {draw ? "It’s a draw" : "Winner"}
-        </p>
-        <h1
-          className="text-balance font-score font-bold uppercase leading-[0.95]"
-          style={{ fontSize: `min(${draw ? 13 : 19}vh, ${Math.round((draw ? 120 : 150) / Math.max(8, winners.map((t) => t.name).join(" & ").length) * 10) / 10}vw)`, marginTop: "1vh" }}
-        >
-          {winners.map((t, i) => (
-            <span key={t.id}>
-              {i > 0 && <span className="text-muted"> &amp; </span>}
-              <span style={{ color: t.color }}>{t.name}</span>
-            </span>
-          ))}
-        </h1>
-        <p className="font-score font-bold tabular-nums" style={{ fontSize: "11vh", lineHeight: 1.1 }}>
-          {winners[0]?.score ?? 0}
-          <span className="font-sans font-medium uppercase tracking-[0.2em] text-muted" style={{ fontSize: "2.6vh", marginLeft: "1.5vh" }}>
-            points
-          </span>
+        <Burst kind="boom" className={`sc-win-burst ${draw ? "is-draw" : ""} ${many || bannerRows > 1 ? "is-small" : ""}`}>
+          <span className="sc-burst-word">{draw ? "It’s a draw!" : "Winner!"}</span>
+        </Burst>
+
+        {many ? (
+          <>
+            <p className="sc-tie-count">{k} teams share first place</p>
+            <ul className={`sc-tie ${k > 20 ? "is-small" : ""}`}>
+              {winners.map((t) => (
+                <li key={t.id}>
+                  <span className="sc-dot" style={{ background: t.color }} />
+                  <span className="truncate">{t.name}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <div className={`sc-banners ${bannerRows > 1 ? "is-two-rows" : ""}`}>
+            {winners.map((t, i) => {
+              const on = onTeam(t.color);
+              return (
+                <div
+                  key={t.id}
+                  className="sc-banner"
+                  data-dark={on.dark ? "" : undefined}
+                  style={
+                    {
+                      "--team": t.color,
+                      "--on-team": on.color,
+                      "--tilt": `${k === 1 ? -1.5 : i % 2 ? 1.2 : -1.2}deg`,
+                      width: k === 1 ? undefined : `${84 / cols - 2}vw`,
+                      fontSize: `min(${cap}vh, ${((widthVw * 2.1) / Math.max(6, t.name.length)).toFixed(2)}vw)`,
+                    } as CSSProperties
+                  }
+                >
+                  {t.logoV && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={`/api/logo/${t.id}?v=${t.logoV}`} alt="" className="sc-banner-logo" />
+                  )}
+                  <ComicCrown className="sc-banner-crown" />
+                  <h1 className="sc-banner-name">{t.name}</h1>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <p className={`sc-win-score ${many || bannerRows > 1 ? "is-small" : ""}`}>
+          <span className="font-score">{String(winners[0]?.score ?? 0).replace("-", "−")}</span>
+          <small>points{draw ? " each" : ""}</small>
         </p>
       </motion.div>
 
-      {rest.length > 0 && (
+      {rest.length > 0 && !many && (
         <motion.ol
           initial={celebrate ? { opacity: 0, y: 30 } : false}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: celebrate ? 0.9 : 0, duration: 0.6 }}
-          className="flex flex-wrap justify-center"
-          style={{ marginTop: "5vh", gap: "1.4vh", maxWidth: "92vw" }}
+          transition={{ delay: celebrate ? 0.9 : 0, duration: 0.4 }}
+          className="sc-podium"
         >
           {rest.map((t) => (
-            <li key={t.id} className="flex items-center rounded-[1.2vh] border border-line bg-panel" style={{ padding: "1.2vh 2vh", gap: "1.4vh", fontSize: "3vh" }}>
-              <span className="text-muted">{ordinal(t.rank)}</span>
-              <span className="rounded-full" style={{ width: "1.6vh", height: "1.6vh", background: t.color }} />
-              <span className="max-w-[24vw] truncate font-medium">{t.name}</span>
-              <span className="font-score font-bold tabular-nums" style={{ fontSize: "3.8vh" }}>
-                {t.score}
-              </span>
+            <li key={t.id}>
+              <span className="sc-podium-rank">{ordinal(t.rank)}</span>
+              <span className="sc-dot" style={{ background: t.color }} />
+              <span className="max-w-[22vw] truncate">{t.name}</span>
+              <span className="sc-podium-score">{String(t.score).replace("-", "−")}</span>
             </li>
           ))}
+          {restAll.length > rest.length && <li style={{ paddingLeft: "2vh" }}>+{restAll.length - rest.length} more</li>}
         </motion.ol>
       )}
-      <p className="absolute uppercase tracking-[0.2em] text-muted" style={{ bottom: "3vh", fontSize: "2vh" }}>
-        {game.name} · Final result
-      </p>
+      <p className="sc-win-foot">{game.name} · Final result</p>
     </div>
   );
 }
 
 function Centered({ title, text }: { title: string; text: string }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center text-center" style={{ gap: "2vh", padding: "4vmin" }}>
-      <span className="flex items-center justify-center rounded-[2.4vh] bg-accent text-accent-ink" style={{ width: "12vh", height: "12vh" }}>
-        <Trophy style={{ width: "6.5vh", height: "6.5vh" }} strokeWidth={2.2} />
-      </span>
-      <h1 className="font-semibold tracking-tight" style={{ fontSize: "6vh" }}>
+    <div className="flex h-full flex-col items-center justify-center text-center" style={{ gap: "3.5vh", padding: "4vmin" }}>
+      <h1 className="sc-title" style={{ fontSize: "9vh", maxWidth: "90vw", whiteSpace: "normal" }}>
         {title}
       </h1>
-      <p className="text-muted" style={{ fontSize: "3vh" }}>
+      <p className="sc-bubble" style={{ fontFamily: "var(--font-sans)", fontWeight: 900, fontSize: "3.2vh", color: "var(--color-ink)", textTransform: "none", maxWidth: "80vw" }}>
         {text}
       </p>
     </div>
@@ -298,7 +506,7 @@ function Centered({ title, text }: { title: string; text: string }) {
 
 export function DisplayClient() {
   const { token } = useParams<{ token: string }>();
-  const { payload, live, rev, changes, connection, clockOffset } = useDisplay(token);
+  const { payload, live, rev, changes, entrances, entranceRev, connection, clockOffset } = useDisplay(token);
   const reducedMotion = useReducedMotion();
   const [expiredRev, setExpiredRev] = useState(0);
   const [hint, setHint] = useState(true);
@@ -315,6 +523,18 @@ export function DisplayClient() {
     const timer = setTimeout(() => setExpiredRev(rev), 1700);
     return () => clearTimeout(timer);
   }, [rev]);
+
+  // Team entrances stay active until the last one has landed, then the tiles
+  // go back to being ordinary, untransformed elements.
+  const [landedRev, setLandedRev] = useState(0);
+  const activeEntrances = animations && entranceRev > landedRev ? entrances : [];
+  useEffect(() => {
+    if (entranceRev === 0) return;
+    const longest = Math.max(0, ...entrances.map((e) => e.delayMs + ENTRANCE_MS[e.effect]));
+    const timer = setTimeout(() => setLandedRev(entranceRev), longest + 900);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- entrances only change together with entranceRev
+  }, [entranceRev]);
 
   // Keep the screen awake and hide the pointer while nobody touches it.
   useEffect(() => {
@@ -363,23 +583,31 @@ export function DisplayClient() {
   } else if (game.game.status === "finished") {
     body = <Results snap={game} celebrate={animations} />;
   } else {
-    body = <Board snap={game} animate={animate} chips={chips} clockOffset={clockOffset} />;
+    body =
+      game.game.displayView === "leaderboard" ? (
+        <Leaderboard snap={game} animate={animate} clockOffset={clockOffset} />
+      ) : (
+        <Board snap={game} animate={animate} chips={chips} rev={rev} clockOffset={clockOffset} entrances={activeEntrances} entranceKey={entranceRev} />
+      );
   }
 
   return (
     <main
-      className={`fixed inset-0 select-none overflow-hidden bg-bg ${idle ? "cursor-none" : ""}`}
+      className={`sc-display fixed inset-0 select-none overflow-hidden ${idle ? "cursor-none" : ""}`}
       data-testid="display"
       data-connection={connection}
+      // The game's own animations switch stops the looping CSS effects too, not only the travel.
+      data-anim={!game || animations ? "on" : "off"}
       onDoubleClick={() => void toggleFullscreen()}
     >
-      {body}
+      <ComicGround />
+      <div className="relative h-full">{body}</div>
 
       {connection === "lost" && payload && (
         <div
           role="status"
-          className="absolute flex items-center rounded-full border border-bad/40 bg-bg/90 font-medium text-bad"
-          style={{ top: "2vh", left: "50%", transform: "translateX(-50%)", padding: "0.8vh 2vh", gap: "1vh", fontSize: "2.2vh" }}
+          className="absolute z-20 flex items-center rounded-full bg-paper font-extrabold text-bad"
+          style={{ top: "2vh", left: "50%", transform: "translateX(-50%)", padding: "0.8vh 2vh", gap: "1vh", fontSize: "2.2vh", border: "0.4vmin solid var(--color-ink)", boxShadow: "0.5vmin 0.5vmin 0 var(--color-ink)" }}
         >
           <WifiOff style={{ width: "2.4vh", height: "2.4vh" }} /> Connection lost · showing last scores · reconnecting
         </div>
@@ -388,9 +616,9 @@ export function DisplayClient() {
       <button
         type="button"
         onClick={() => void toggleFullscreen()}
-        className={`absolute bottom-4 right-4 flex items-center gap-2 rounded-full border border-line bg-panel/90 px-4 py-2 text-sm text-muted transition-opacity duration-500 hover:text-text ${hint || !idle ? "opacity-100" : "pointer-events-none opacity-0"}`}
+        className={`absolute bottom-4 right-4 z-20 flex items-center gap-2 rounded-full border-[3px] border-ink bg-paper px-4 py-2 text-sm font-extrabold text-ink shadow-pop-sm transition-opacity duration-500 ${hint || !idle ? "opacity-100" : "pointer-events-none opacity-0"}`}
       >
-        <Maximize size={16} /> Fullscreen <kbd className="rounded bg-panel-3 px-1.5 text-xs">F</kbd>
+        <Maximize size={16} /> Fullscreen <kbd className="rounded border-2 border-ink bg-cloud px-1.5 text-xs">F</kbd>
       </button>
     </main>
   );

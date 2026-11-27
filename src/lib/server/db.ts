@@ -4,7 +4,11 @@ export interface Queryable {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
 }
 
+/** The underlying driver handle, needed by the sign-in library. */
+export type RawDb = { kind: "pg"; pool: import("pg").Pool } | { kind: "pglite"; pglite: import("@electric-sql/pglite").PGlite };
+
 export interface Db extends Queryable {
+  raw: RawDb;
   /** Runs fn inside one transaction; rolls back if it throws. */
   tx<T>(fn: (q: Queryable) => Promise<T>): Promise<T>;
   close(): Promise<void>;
@@ -24,6 +28,7 @@ export async function createPgDb(url: string): Promise<Db> {
     attachDatabasePool(pool);
   }
   return {
+    raw: { kind: "pg", pool },
     query: (sql, params) => pool.query(sql, params) as never,
     async tx(fn) {
       const client = await pool.connect();
@@ -56,6 +61,7 @@ export async function createPgliteDb(dir?: string): Promise<Db> {
   }
   const pg = await PGlite.create(dir);
   return {
+    raw: { kind: "pglite", pglite: pg },
     query: (sql, params) => pg.query(sql, params) as never,
     tx: (fn) => pg.transaction((t) => fn({ query: (sql, params) => t.query(sql, params) as never })) as never,
     close: () => pg.close(),

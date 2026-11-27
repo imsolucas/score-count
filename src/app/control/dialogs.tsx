@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import { LIMITS, type Command, type GameSettings, type OperatorSnapshot, type TimerState } from "@/lib/shared/types";
+import { api } from "@/lib/client/api";
+import { ConnectPanel } from "@/components/ConnectPanel";
 import { SettingsFields } from "@/components/SettingsFields";
 import { TeamListEditor, type EditableTeam } from "@/components/TeamListEditor";
 import { TimerClock } from "@/components/TimerClock";
@@ -17,6 +19,7 @@ export function ManageTeamsDialog({ live, send, onClose }: { live: OperatorSnaps
       name: t.name,
       color: t.color,
       logoUrl: t.logoV ? `/api/logo/${t.id}?v=${t.logoV}` : null,
+      entrance: t.entrance,
     })),
   );
   const original = new Map(live.teams.map((t) => [t.id, t]));
@@ -24,22 +27,27 @@ export function ManageTeamsDialog({ live, send, onClose }: { live: OperatorSnaps
   const blank = teams.some((t) => t.name.trim() === "");
 
   const save = () => {
-    // Adds go first so replacing a team never dips below the two-team minimum.
+    // Adds normally go first so replacing a team never dips below the two-team
+    // minimum; at the maximum, removals have to make room first.
+    const adding = teams.filter((t) => !original.has(t.key)).length;
+    const removeFirst = live.teams.length + adding > LIMITS.maxTeams;
+    if (removeFirst) for (const t of removed) send({ type: "removeTeam", teamId: t.id });
     for (const t of teams) {
       const before = original.get(t.key);
       const name = t.name.trim();
       if (!before) {
-        send({ type: "addTeam", id: t.key, team: { name, color: t.color, logo: t.logo ?? null } });
+        send({ type: "addTeam", id: t.key, team: { name, color: t.color, logo: t.logo ?? null, entrance: t.entrance ?? "random" } });
         continue;
       }
       const patch: Extract<Command, { type: "updateTeam" }> = { type: "updateTeam", teamId: t.key };
       if (name !== before.name) patch.name = name;
       if (t.color !== before.color) patch.color = t.color;
+      if ((t.entrance ?? "random") !== before.entrance) patch.entrance = t.entrance ?? "random";
       if (t.logo) patch.logo = t.logo;
       else if (before.logoV && !t.logoUrl) patch.logo = null;
       if (Object.keys(patch).length > 2) send(patch);
     }
-    for (const t of removed) send({ type: "removeTeam", teamId: t.id });
+    if (!removeFirst) for (const t of removed) send({ type: "removeTeam", teamId: t.id });
     const order = teams.map((t) => t.key);
     const beforeOrder = live.teams.filter((t) => order.includes(t.id)).map((t) => t.id);
     if (order.join() !== beforeOrder.join()) send({ type: "reorderTeams", teamIds: order });
@@ -52,7 +60,7 @@ export function ManageTeamsDialog({ live, send, onClose }: { live: OperatorSnaps
       {removed.length > 0 && (
         <p className="mt-4 rounded-lg border border-bad/30 bg-bad/10 px-3 py-2 text-sm text-bad">
           Saving removes {removed.map((t) => `${t.name} (${t.score} pts)`).join(", ")} from the scoreboard. Their score history
-          stays in the game record.
+          stays in the record.
         </p>
       )}
       <div className="mt-6 flex justify-end gap-2">
@@ -71,9 +79,9 @@ export function GameSettingsDialog({ live, send, onClose }: { live: OperatorSnap
   const [name, setName] = useState(live.game.name);
   const [settings, setSettings] = useState<GameSettings>(live.game.settings);
   return (
-    <Dialog open onClose={onClose} title="Game settings" wide>
+    <Dialog open onClose={onClose} title="Scoreboard settings" wide>
       <div className="flex flex-col gap-6">
-        <Field label="Game name">
+        <Field label="Scoreboard name">
           <Input value={name} maxLength={LIMITS.nameMax} onChange={(e) => setName(e.target.value)} />
         </Field>
         <SettingsFields value={settings} onChange={setSettings} />
@@ -98,41 +106,29 @@ export function GameSettingsDialog({ live, send, onClose }: { live: OperatorSnap
   );
 }
 
-export function RoundDialog({ live, send, onClose }: { live: OperatorSnapshot; send: Send; onClose: () => void }) {
-  const [current, setCurrent] = useState(live.game.roundName ?? "");
-  const [next, setNext] = useState("");
+export function ConnectDialog({ displays, onClose }: { displays: number; onClose: () => void }) {
+  const [tokens, setTokens] = useState<{ displayToken: string; remoteToken: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    api<{ displayToken: string; remoteToken: string }>("/api/home")
+      .then((d) => active && setTokens(d))
+      .catch((e: Error) => active && setError(e.message));
+    return () => {
+      active = false;
+    };
+  }, []);
   return (
-    <Dialog open onClose={onClose} title={`Round ${live.game.currentRound}`}>
-      <div className="flex flex-col gap-5">
-        <Field label="Name of this round" hint="Optional. Shown on the audience display.">
-          <div className="flex gap-2">
-            <Input value={current} maxLength={LIMITS.nameMax} placeholder={`Round ${live.game.currentRound}`} onChange={(e) => setCurrent(e.target.value)} />
-            <Button
-              disabled={current.trim() === (live.game.roundName ?? "")}
-              onClick={() => {
-                send({ type: "renameRound", name: current.trim() });
-                onClose();
-              }}
-            >
-              Rename
-            </Button>
-          </div>
-        </Field>
-        <div className="border-t border-line pt-5">
-          <Field label={`Start round ${live.game.currentRound + 1}`} hint="Scores carry over. Each round's points are kept separately in the history.">
-            <Input value={next} maxLength={LIMITS.nameMax} placeholder="Name of the next round (optional)" onChange={(e) => setNext(e.target.value)} />
-          </Field>
-          <Button
-            variant="primary"
-            className="mt-3 w-full"
-            onClick={() => {
-              send({ type: "nextRound", name: next.trim() || undefined });
-              onClose();
-            }}
-          >
-            Start round {live.game.currentRound + 1}
-          </Button>
-        </div>
+    <Dialog open onClose={onClose} title="Connect screens and remotes" wide>
+      {tokens ? (
+        <ConnectPanel displayToken={tokens.displayToken} remoteToken={tokens.remoteToken} displays={displays} />
+      ) : (
+        <p className="text-sm text-muted">{error ?? "Loading…"}</p>
+      )}
+      <div className="mt-6 flex justify-end">
+        <Button variant="ghost" onClick={onClose}>
+          Close
+        </Button>
       </div>
     </Dialog>
   );
@@ -159,7 +155,7 @@ export function TimerDialog({
   return (
     <Dialog open onClose={onClose} title="Timer">
       {timer && (
-        <div className="mb-6 flex items-center justify-between rounded-xl border border-line bg-bg px-4 py-3">
+        <div className="mb-6 flex items-center justify-between rounded-xl border-2 border-ink bg-bg px-4 py-3">
           <TimerClock timer={timer} clockOffset={clockOffset} className="font-score text-5xl font-bold" />
           <div className="flex gap-2">
             {timer.running ? (
@@ -183,7 +179,7 @@ export function TimerDialog({
             key={m}
             type="button"
             aria-pressed={mode === m}
-            className={`h-11 rounded-lg border text-sm font-medium capitalize ${mode === m ? "border-accent bg-accent/10 text-accent" : "border-line bg-bg text-muted"}`}
+            className={`h-11 rounded-lg border-2 border-ink text-sm font-extrabold capitalize ${mode === m ? "bg-accent text-accent-ink" : "bg-panel text-muted"}`}
             onClick={() => setMode(m)}
           >
             {m}
@@ -201,7 +197,7 @@ export function TimerDialog({
         </div>
       )}
       <p className="mt-4 text-xs text-muted">
-        The timer appears on the audience display when &ldquo;Show timer on display&rdquo; is on in game settings.
+        The timer appears on the audience display when &ldquo;Show timer on display&rdquo; is on in scoreboard settings.
       </p>
       <div className="mt-6 flex justify-end gap-2">
         <Button variant="ghost" onClick={onClose}>

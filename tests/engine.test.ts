@@ -8,13 +8,17 @@ import {
   executeCommand,
   getDisplayPayload,
   getDisplayToken,
+  getRemoteToken,
+  regenerateRemoteToken,
+  requireRemoteToken,
+  toRemoteSnapshot,
   getGameDetail,
   getLiveGameId,
   listGames,
   regenerateDisplayToken,
 } from "../src/lib/server/games";
 import { exportBackup, importBackup } from "../src/lib/server/backup";
-import { DEFAULT_SETTINGS, TEAM_COLORS, type Command, type GameSettings } from "../src/lib/shared/types";
+import { DEFAULT_SETTINGS, REMOTE_COMMANDS, TEAM_COLORS, type Command, type GameSettings } from "../src/lib/shared/types";
 
 let db: Db;
 
@@ -201,24 +205,72 @@ describe("rankings and results", () => {
   });
 });
 
-describe("rounds", () => {
-  it("tracks per-round scores, including undo across rounds", async () => {
-    const { id, run, teams } = await newGame(2);
-    await run({ type: "adjust", teamId: teams[0], delta: 10 });
-    await run({ type: "nextRound", name: "Music" });
-    let s = await run({ type: "adjust", teamId: teams[0], delta: 4 });
-    expect(s.game.currentRound).toBe(2);
-    expect(s.game.roundName).toBe("Music");
-    await run({ type: "adjust", teamId: teams[1], delta: 7 });
-    await run({ type: "undo" }); // removes the +7 from round 2
-    s = await run({ type: "renameRound", name: "Finale" });
-    expect(s.game.roundName).toBe("Finale");
-    const detail = await getGameDetail(db, id);
-    expect(detail.rounds).toHaveLength(2);
-    expect(detail.rounds[0].scores[teams[0]]).toBe(10);
-    expect(detail.rounds[1].scores[teams[0]]).toBe(4);
-    expect(detail.rounds[1].scores[teams[1]]).toBe(0);
-    expect(detail.rounds[0].endedAt).not.toBeNull();
+describe("display controls and settings", () => {
+  it("switches the display view and replays intros without touching scores or settings", async () => {
+    const { run, teams } = await newGame(2, { showLeader: false, quickValues: [2, 4] });
+    await run({ type: "adjust", teamId: teams[0], delta: 3 });
+    let s = await run({ type: "setDisplayView", view: "leaderboard" });
+    expect(s.game.displayView).toBe("leaderboard");
+    s = await run({ type: "playIntro" });
+    s = await run({ type: "playIntro" });
+    expect(s.game.introSeq).toBe(2);
+    expect(scores(s)).toEqual([3, 0]);
+    expect(s.game.settings).toMatchObject({ showLeader: false, quickValues: [2, 4] });
+    expect(s.canUndo).toBe(true);
+  });
+
+  it("changes only the settings that were sent", async () => {
+    const { run } = await newGame(2, { showLeader: false, quickValues: [2, 4], confirmDeductionAt: 7, winRule: "lowest" });
+    const s = await run({ type: "updateSettings", settings: { showTimer: true } });
+    expect(s.game.settings).toEqual({
+      winRule: "lowest",
+      allowNegative: true,
+      quickValues: [2, 4],
+      confirmDeductionAt: 7,
+      showLeader: false,
+      showRanks: true,
+      animations: true,
+      showTimer: true,
+    });
+  });
+
+  it("stores each team's entrance effect", async () => {
+    const { run, teams } = await newGame(2);
+    let s = await run({ type: "updateTeam", teamId: teams[0], entrance: "smash" });
+    expect(s.teams.map((t) => t.entrance)).toEqual(["smash", "random"]);
+    s = await run({ type: "addTeam", team: { name: "New", color: "#112233", entrance: "rocket" } });
+    expect(s.teams[2].entrance).toBe("rocket");
+    s = await run({ type: "updateTeam", teamId: teams[0], name: "Renamed" });
+    expect(s.teams[0].entrance).toBe("smash");
+  });
+});
+
+describe("remote control link", () => {
+  it("accepts only its own token and can be replaced", async () => {
+    const token = await getRemoteToken(db);
+    expect(await getRemoteToken(db)).toBe(token);
+    expect(token).not.toBe(await getDisplayToken(db));
+    await requireRemoteToken(db, token);
+    await expect(requireRemoteToken(db, "nope")).rejects.toMatchObject({ status: 404 });
+    await expect(requireRemoteToken(db, await getDisplayToken(db))).rejects.toMatchObject({ status: 404 });
+    const fresh = await regenerateRemoteToken(db);
+    await expect(requireRemoteToken(db, token)).rejects.toMatchObject({ status: 404 });
+    await requireRemoteToken(db, fresh);
+  });
+
+  it("hides the activity log and screen count from remotes", async () => {
+    const { run, teams } = await newGame(2);
+    const snap = await run({ type: "adjust", teamId: teams[0], delta: 4, note: "private note" });
+    const remote = toRemoteSnapshot(snap);
+    expect(remote.recent).toEqual([]);
+    expect(remote.displays).toBe(0);
+    expect(remote.teams[0].score).toBe(4);
+    expect(remote.canUndo).toBe(true);
+    expect(JSON.stringify(remote)).not.toContain("private note");
+  });
+
+  it("allows scoring commands only", () => {
+    expect([...REMOTE_COMMANDS].sort()).toEqual(["adjust", "redo", "undo"]);
   });
 });
 
@@ -337,7 +389,7 @@ describe("backup and restore", () => {
   it("round-trips every game and never overwrites existing ones", async () => {
     const a = await newGame(3);
     await a.run({ type: "adjust", teamId: a.teams[0], delta: 12 });
-    await a.run({ type: "nextRound" });
+    await a.run({ type: "updateTeam", teamId: a.teams[0], entrance: "teleport" });
     await a.run({ type: "adjust", teamId: a.teams[1], delta: 4 });
     await a.run({ type: "undo" });
     await a.run({ type: "endGame" });
@@ -407,6 +459,16 @@ describe("backup and restore", () => {
     expect(detail.game.result).toEqual({ kind: "winner", teamIds: [old.teams[1]] });
     expect(detail.game.endedAt).toBe(detail.events.at(-1)!.at);
     expect(await getLiveGameId(db)).toBe(current.id);
+  });
+
+  it("restores backups made before entrance effects existed", async () => {
+    const g = await newGame(2);
+    await g.run({ type: "endGame" });
+    const backup = JSON.parse(JSON.stringify(await exportBackup(db)));
+    for (const t of backup.games[0].teams) delete t.entrance;
+    await db.query("delete from games");
+    expect(await importBackup(db, backup)).toMatchObject({ imported: 1 });
+    expect((await getGameDetail(db, g.id)).teams.map((t) => t.entrance)).toEqual(["random", "random"]);
   });
 
   it("rejects files that are not backups", async () => {

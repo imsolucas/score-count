@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   ArrowLeft,
-  Flag,
+  ListOrdered,
   MonitorPlay,
+  QrCode,
+  Sparkles,
   Redo2,
   RotateCcw,
   Settings2,
@@ -24,10 +25,10 @@ import type { OperatorSnapshot } from "@/lib/shared/types";
 import { OperatorShell } from "@/components/OperatorShell";
 import { TimerClock } from "@/components/TimerClock";
 import { Button, ConfirmDialog, TeamDot } from "@/components/ui";
-import { GameSettingsDialog, ManageTeamsDialog, RoundDialog, TimerDialog } from "./dialogs";
+import { ConnectDialog, GameSettingsDialog, ManageTeamsDialog, TimerDialog } from "./dialogs";
 import { TeamCard } from "./TeamCard";
 
-type Modal = null | "teams" | "settings" | "round" | "timer" | "reset" | "end";
+type Modal = null | "teams" | "settings" | "connect" | "timer" | "reset" | "end";
 
 function Finished({ live }: { live: OperatorSnapshot }) {
   const result = live.game.result;
@@ -35,12 +36,12 @@ function Finished({ live }: { live: OperatorSnapshot }) {
   const ranked = [...live.teams].sort((a, b) => a.rank - b.rank || a.position - b.position);
   return (
     <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-6 px-4 py-10">
-      <div className="rounded-2xl border border-line bg-panel p-8 text-center">
-        <Trophy className="mx-auto text-accent" size={36} />
+      <div className="rounded-2xl border-[3px] border-ink bg-panel p-8 text-center shadow-pop-md">
+        <Trophy className="mx-auto text-hero-red" size={36} />
         <p className="mt-4 text-sm font-medium uppercase tracking-widest text-muted">
           {result?.kind === "draw" ? "Draw" : "Winner"}
         </p>
-        <h1 className="mt-1 text-3xl font-semibold tracking-tight">{winners.map((t) => t.name).join(" & ")}</h1>
+        <h1 className="mt-1 font-display text-5xl uppercase leading-none">{winners.map((t) => t.name).join(" & ")}</h1>
         <p className="mt-2 text-sm text-muted">
           {live.game.name} · saved to history{live.game.endedAt ? ` · ${formatDateTime(live.game.endedAt)}` : ""}
         </p>
@@ -50,17 +51,17 @@ function Finished({ live }: { live: OperatorSnapshot }) {
               <span className="w-8 text-muted">{ordinal(t.rank)}</span>
               <TeamDot color={t.color} />
               <span className="flex-1 truncate">{t.name}</span>
-              <span className="font-score text-xl font-bold tabular-nums">{t.score}</span>
+              <span className="font-score text-2xl leading-none">{t.score}</span>
             </li>
           ))}
         </ol>
       </div>
       <div className="flex flex-wrap justify-center gap-3">
-        <Link href={`/history/${live.game.id}`} className="inline-flex h-11 items-center rounded-lg border border-line bg-panel-3 px-4 text-sm font-medium hover:bg-line">
+        <Link href={`/history/${live.game.id}`} className="inline-flex h-11 items-center rounded-xl border-[3px] border-ink bg-panel px-4 text-sm font-extrabold shadow-pop-sm hover:bg-panel-2">
           View full results
         </Link>
-        <Link href="/setup" className="inline-flex h-11 items-center rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink hover:brightness-110">
-          New game
+        <Link href="/setup" className="inline-flex h-11 items-center rounded-xl border-[3px] border-ink bg-accent px-4 text-sm font-extrabold text-accent-ink shadow-pop-sm hover:bg-sun-300">
+          New scoreboard
         </Link>
       </div>
     </div>
@@ -68,14 +69,10 @@ function Finished({ live }: { live: OperatorSnapshot }) {
 }
 
 function ControlPanel() {
-  const router = useRouter();
-  const { live, loaded, pendingCount, offline, unauthorized, error, clearError, clockOffset, send } = useLiveGame();
+  const { live, loaded, pendingCount, offline, error, clearError, clockOffset, send } = useLiveGame();
   const [modal, setModal] = useState<Modal>(null);
   const [confirmDeduct, setConfirmDeduct] = useState<{ teamId: string; name: string; delta: number; note?: string } | null>(null);
 
-  useEffect(() => {
-    if (unauthorized) router.replace("/login?next=/control");
-  }, [unauthorized, router]);
 
   const canUndo = !!live && (live.canUndo || pendingCount > 0);
   const canRedo = !!live && live.canRedo;
@@ -106,14 +103,14 @@ function ControlPanel() {
   if (!live) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
-        <h1 className="text-xl font-semibold">No game is running</h1>
-        <p className="text-sm text-muted">Start a new game to open the control panel.</p>
+        <h1 className="text-xl font-semibold">No scoreboard is running</h1>
+        <p className="text-sm text-muted">Start a new scoreboard to open the control panel.</p>
         <div className="flex gap-3">
-          <Link href="/" className="inline-flex h-11 items-center rounded-lg border border-line bg-panel-3 px-4 text-sm font-medium">
+          <Link href="/" className="inline-flex h-11 items-center rounded-xl border-[3px] border-ink bg-panel px-4 text-sm font-extrabold shadow-pop-sm hover:bg-panel-2">
             Home
           </Link>
-          <Link href="/setup" className="inline-flex h-11 items-center rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink">
-            New game
+          <Link href="/setup" className="inline-flex h-11 items-center rounded-xl border-[3px] border-ink bg-accent px-4 text-sm font-extrabold text-accent-ink shadow-pop-sm hover:bg-sun-300">
+            New scoreboard
           </Link>
         </div>
       </div>
@@ -124,6 +121,7 @@ function ControlPanel() {
   const { game, teams } = live;
   const leader = game.settings.showLeader ? leaderId(teams, game.settings.winRule) : null;
   const teamById = new Map(teams.map((t) => [t.id, t]));
+  const leaderboard = game.displayView === "leaderboard";
 
   const adjust = (teamId: string, name: string, delta: number, note?: string) => {
     const threshold = game.settings.confirmDeductionAt;
@@ -135,38 +133,44 @@ function ControlPanel() {
 
   return (
     <div className="flex flex-1 flex-col">
-      <header className="sticky top-0 z-30 border-b border-line bg-bg/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b-[3px] border-ink bg-accent">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
-          <Link href="/" aria-label="Back to home" className="flex h-11 w-11 items-center justify-center rounded-lg text-muted hover:bg-panel-2 hover:text-text">
+          <Link href="/" aria-label="Back to home" className="flex h-11 w-11 items-center justify-center rounded-xl border-[3px] border-ink bg-panel shadow-pop-sm hover:bg-panel-2">
             <ArrowLeft size={20} />
           </Link>
-          <div className="min-w-0 flex-1">
-            <h1 className="truncate text-base font-semibold leading-tight">{game.name}</h1>
+          <div className="min-w-48 flex-1 basis-48">
+            <h1 className="truncate pt-0.5 font-display text-3xl uppercase leading-none">{game.name}</h1>
             <p
-              className={`flex items-center gap-1.5 text-xs ${offline ? "text-bad" : "text-muted"}`}
+              className={`flex w-fit items-center gap-1.5 whitespace-nowrap text-xs font-extrabold ${offline ? "rounded-full border-2 border-ink bg-paper px-2 text-bad" : "text-ink"}`}
               role="status"
               data-testid="connection-status"
             >
-              {offline ? <WifiOff size={12} /> : <Wifi size={12} className="text-good" />}
+              {offline ? <WifiOff size={12} /> : <Wifi size={12} />}
               {offline
                 ? `Connection lost · retrying${pendingCount ? ` · ${pendingCount} change${pendingCount === 1 ? "" : "s"} waiting` : ""}`
                 : "Connected"}
-              <span className="text-line">|</span>
-              <MonitorPlay size={12} className={live.displays > 0 ? "text-good" : ""} />
+              <span aria-hidden>·</span>
+              <MonitorPlay size={12} />
               {live.displays === 0 ? "No display connected" : `${live.displays} display${live.displays === 1 ? "" : "s"}`}
             </p>
           </div>
 
-          <Button onClick={() => setModal("round")} aria-label="Round options">
-            <Flag size={16} />
-            Round {game.currentRound}
-            {game.roundName && <span className="hidden max-w-32 truncate text-muted lg:inline">· {game.roundName}</span>}
+          <Button variant="primary" onClick={() => setModal("connect")}>
+            <QrCode size={16} /> Connect
+          </Button>
+          <Button
+            aria-pressed={leaderboard}
+            title="Switch the big screen between team cards and the ranked leaderboard"
+            className={leaderboard ? "bg-ink text-paper hover:bg-ink" : ""}
+            onClick={() => send({ type: "setDisplayView", view: leaderboard ? "board" : "leaderboard" })}
+          >
+            <ListOrdered size={16} /> {leaderboard ? "Showing leaderboard" : "Leaderboard"}
           </Button>
           <Button onClick={() => setModal("timer")} aria-label="Timer">
             <Timer size={16} />
             {game.timer ? <TimerClock timer={game.timer} clockOffset={clockOffset} /> : <span className="hidden sm:inline">Timer</span>}
           </Button>
-          <div className="flex gap-1">
+          <div className="flex gap-2">
             <Button disabled={!canUndo} onClick={() => send({ type: "undo" })} title="Undo (Ctrl+Z)">
               <Undo2 size={16} /> <span className="hidden sm:inline">Undo</span>
             </Button>
@@ -174,23 +178,32 @@ function ControlPanel() {
               <Redo2 size={16} /> <span className="hidden sm:inline">Redo</span>
             </Button>
           </div>
-          <div className="flex gap-1">
-            <Button variant="ghost" className="w-11 px-0" aria-label="Manage teams" title="Manage teams" onClick={() => setModal("teams")}>
+          <div className="flex gap-2">
+            <Button variant="secondary" size="icon" aria-label="Manage teams" title="Manage teams" onClick={() => setModal("teams")}>
               <Users size={18} />
             </Button>
-            <Button variant="ghost" className="w-11 px-0" aria-label="Game settings" title="Game settings" onClick={() => setModal("settings")}>
+            <Button variant="secondary" size="icon" aria-label="Scoreboard settings" title="Scoreboard settings" onClick={() => setModal("settings")}>
               <Settings2 size={18} />
             </Button>
-            <Button variant="ghost" className="w-11 px-0" aria-label="Reset scores" title="Reset scores" onClick={() => setModal("reset")}>
+            <Button
+              variant="secondary"
+              size="icon"
+              aria-label="Replay team entrances"
+              title="Replay team entrances on the big screen"
+              onClick={() => send({ type: "playIntro" })}
+            >
+              <Sparkles size={18} />
+            </Button>
+            <Button variant="secondary" size="icon" aria-label="Reset scores" title="Reset scores" onClick={() => setModal("reset")}>
               <RotateCcw size={18} />
             </Button>
           </div>
           <Button variant="danger" onClick={() => setModal("end")}>
-            End game
+            Finish
           </Button>
         </div>
         {error && (
-          <div role="alert" className="flex items-center justify-between gap-3 border-t border-bad/30 bg-bad/10 px-4 py-2 text-sm text-bad">
+          <div role="alert" className="flex items-center justify-between gap-3 border-t-[3px] border-ink bg-paper px-4 py-2 text-sm font-bold text-bad">
             {error}
             <button type="button" className="underline" onClick={clearError}>
               Dismiss
@@ -212,17 +225,17 @@ function ControlPanel() {
           ))}
         </div>
 
-        <aside className="w-full shrink-0 rounded-2xl border border-line bg-panel p-4 xl:w-72" aria-label="Recent activity">
-          <h2 className="text-sm font-semibold text-muted">Recent activity</h2>
+        <aside className="w-full shrink-0 self-start rounded-2xl border-[3px] border-ink bg-panel p-4 shadow-[4px_4px_0_var(--color-ink)] xl:w-72" aria-label="Recent activity">
+          <h2 className="font-display text-2xl uppercase leading-none">Recent activity</h2>
           {activity.length === 0 ? (
-            <p className="mt-3 text-sm text-muted/70">Score changes appear here.</p>
+            <p className="mt-3 text-sm text-muted">Score changes appear here.</p>
           ) : (
             <ol className="mt-3 flex flex-col gap-1.5" data-testid="activity">
               {activity.map((e) => {
                 const team = teamById.get(e.teamId);
                 const undone = e.kind === "adjust" && e.state !== "active";
                 return (
-                  <li key={e.seq} className={`flex items-center gap-2 rounded-lg bg-bg px-3 py-2 text-sm ${undone ? "opacity-45" : ""}`}>
+                  <li key={e.seq} className={`flex items-center gap-2 rounded-lg border-2 border-ink px-3 py-2 text-sm ${undone ? "border-dashed bg-cloud text-muted" : "bg-bg"}`}>
                     <TeamDot color={team?.color ?? "#555"} />
                     <span className="min-w-0 flex-1 truncate">
                       {team?.name ?? "Removed team"}
@@ -230,7 +243,7 @@ function ControlPanel() {
                         <span className="text-muted"> · {e.kind === "undo" ? "undo" : e.kind === "redo" ? "redo" : e.note}</span>
                       )}
                     </span>
-                    <span className={`font-semibold tabular-nums ${undone ? "line-through" : ""} ${e.delta > 0 ? "text-good" : "text-bad"}`}>
+                    <span className={`pt-0.5 font-display text-2xl leading-none ${undone ? "text-muted line-through" : e.delta > 0 ? "text-good" : "text-bad"}`}>
                       {signed(e.delta)}
                     </span>
                   </li>
@@ -243,7 +256,7 @@ function ControlPanel() {
 
       {modal === "teams" && <ManageTeamsDialog live={live} send={send} onClose={() => setModal(null)} />}
       {modal === "settings" && <GameSettingsDialog live={live} send={send} onClose={() => setModal(null)} />}
-      {modal === "round" && <RoundDialog live={live} send={send} onClose={() => setModal(null)} />}
+      {modal === "connect" && <ConnectDialog displays={live.displays} onClose={() => setModal(null)} />}
       {modal === "timer" && <TimerDialog timer={game.timer} clockOffset={clockOffset} send={send} onClose={() => setModal(null)} />}
       <ConfirmDialog
         open={modal === "reset"}
@@ -255,9 +268,9 @@ function ControlPanel() {
       />
       <ConfirmDialog
         open={modal === "end"}
-        title="End this game?"
-        message="The final scores and rankings are saved to history and shown on the audience display. A finished game can no longer be changed."
-        confirmLabel="End game and save"
+        title="Finish this scoreboard?"
+        message="The final scores and rankings are saved to history and the big screen shows the winner. A finished scoreboard can no longer be changed."
+        confirmLabel="Finish and save"
         onConfirm={() => send({ type: "endGame" })}
         onClose={() => setModal(null)}
       />
