@@ -355,6 +355,26 @@ export function playLeaderboardReveal(delaysMs: number[]): void {
   });
 }
 
+/**
+ * One team of the final result is revealed: a short drum fill, then the same
+ * thump as a leaderboard row. `climb` runs from 0 (last place) to 1 (just below
+ * first), so the note rises as the countdown nears the winner.
+ */
+export function playPlaceReveal(climb: number): void {
+  const c = audio();
+  if (!c || c.state !== "running") return;
+  const now = c.currentTime + 0.03;
+  cancelTicks(now);
+  const scale = [196, 220, 246.94, 261.63, 293.66, 329.63, 349.23, 392, 440, 493.88];
+  const note = scale[Math.max(0, Math.min(scale.length - 1, Math.round(climb * (scale.length - 1))))];
+  for (let t = 0; t < 0.22; t += 0.045) pendingTicks.push(tick(now + t, 0.08 + t * 0.6));
+  const at = now + 0.25;
+  tone({ freq: 120, at, dur: 0.16, type: "sine", gain: 0.34, slideTo: 60 });
+  tick(at, 0.28);
+  tone({ freq: note, at, dur: 0.22, type: "square", gain: 0.06, lowpass: 2400 });
+  tone({ freq: note * 2, at: at + 0.02, dur: 0.3, type: "triangle", gain: 0.07 });
+}
+
 /** A team overtakes another on the leaderboard: a quick rising whoosh and a bright ding. */
 export function playOvertake(delayMs = 0): void {
   const c = audio();

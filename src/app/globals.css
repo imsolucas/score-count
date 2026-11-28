@@ -516,6 +516,9 @@ input[type="number"] {
   border-right: 0.4vmin solid var(--color-ink);
 }
 [data-dark] .sc-row-rank { -webkit-text-stroke: 0.12em var(--color-ink); paint-order: stroke fill; }
+/* A place of the final result that the host has not revealed yet. */
+.sc-row.is-hidden { background: var(--color-cloud); border-style: dashed; box-shadow: none; color: var(--color-muted); }
+.sc-row.is-hidden .sc-row-rank { background: transparent; color: inherit; border-right-style: dashed; }
 .sc-row-logo { position: relative; flex: 0 0 auto; height: 66cqh; width: 66cqh; margin-left: 2cqw; object-fit: contain; background: var(--color-paper); border: 0.3vmin solid var(--color-ink); border-radius: 50%; padding: 4cqh; }
 .sc-row-name { position: relative; min-width: 0; flex: 1 1 0; padding: 0.12em 0 0 2.2cqw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-display); font-size: min(44cqh, 5.4cqw); letter-spacing: 0.03em; text-transform: uppercase; }
 .sc-row-crown { position: relative; flex: 0 0 auto; height: 52cqh; margin-left: 1cqw; rotate: 10deg; }

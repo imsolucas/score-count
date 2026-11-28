@@ -18,6 +18,7 @@ import {
   regenerateDisplayToken,
 } from "../src/lib/server/games";
 import { exportBackup, importBackup } from "../src/lib/server/backup";
+import { rankTeams, revealedCount, standings } from "../src/lib/shared/ranking";
 import { DEFAULT_SETTINGS, REMOTE_COMMANDS, TEAM_COLORS, type Command, type GameSettings } from "../src/lib/shared/types";
 
 let db: Db;
@@ -194,6 +195,61 @@ describe("rankings and results", () => {
     await run({ type: "adjust", teamId: teams[2], delta: 3 });
     const s = await run({ type: "endGame" });
     expect(s.game.result).toEqual({ kind: "draw", teamIds: [teams[0], teams[2]] });
+  });
+
+  it("reveals a finished result one team at a time, forward only", async () => {
+    const { id, run, teams } = await newGame(3);
+    await run({ type: "adjust", teamId: teams[1], delta: 3 });
+    await expect(run({ type: "reveal", count: 1 })).rejects.toMatchObject({ code: "not_finished" });
+    let s = await run({ type: "endGame" });
+    expect(s.game.revealed).toBe(0);
+    const endedAt = s.game.endedAt;
+    s = await run({ type: "reveal", count: 1 });
+    expect(s.game.revealed).toBe(1);
+    // A second click sent from the same state asks for the same count and changes nothing.
+    s = await run({ type: "reveal", count: 1 });
+    expect(s.game.revealed).toBe(1);
+    s = await run({ type: "reveal", count: 2 });
+    // "Reveal all" may ask for more than there are; it never goes back.
+    s = await run({ type: "reveal", count: 40 });
+    expect(s.game.revealed).toBe(3);
+    s = await run({ type: "reveal", count: 1 });
+    expect(s.game.revealed).toBe(3);
+    // Revealing changes no scores and does not move the finish time.
+    expect(scores(s)).toEqual([0, 3, 0]);
+    expect(s.game.endedAt).toBe(endedAt);
+    expect((await getGameDetail(db, id)).game.result).toEqual({ kind: "winner", teamIds: [teams[1]] });
+    await expect(run({ type: "adjust", teamId: teams[0], delta: 1 })).rejects.toMatchObject({ code: "finished" });
+  });
+
+  it("counts a result with nothing to step through as fully revealed", async () => {
+    const { id, run } = await newGame(2);
+    await run({ type: "endGame" });
+    // A scoreboard finished before the step-by-step reveal existed.
+    await db.query("update games set revealed = null where id = $1", [id]);
+    const s = await run({ type: "reveal", count: 1 });
+    expect(s.game.revealed).toBe(2);
+  });
+
+  it("orders the reveal by the existing ranks, ties and single teams included", () => {
+    const team = (id: string, score: number, position: number) => ({ id, score, position });
+    const withRanks = (list: ReturnType<typeof team>[]) => {
+      const ranks = rankTeams(list, "highest");
+      return list.map((t) => ({ ...t, rank: ranks.get(t.id)! }));
+    };
+    const tied = standings(withRanks([team("a", 5, 0), team("b", 9, 1), team("c", 5, 2), team("d", 1, 3)]));
+    expect(tied.map((t) => `${t.rank}${t.id}`)).toEqual(["1b", "2a", "2c", "4d"]);
+    // Revealed from the end: d (4th), then c and a (both 2nd), then b.
+    const finished = { status: "finished" as const };
+    expect(revealedCount({ ...finished, revealed: 0 }, 4)).toBe(0);
+    expect(revealedCount({ ...finished, revealed: 9 }, 4)).toBe(4);
+    expect(revealedCount({ ...finished, revealed: null }, 4)).toBe(4);
+    expect(revealedCount({ status: "live", revealed: null }, 4)).toBe(4);
+    // One team: a single step, straight to the result. No teams: nothing to wait for.
+    expect(revealedCount({ ...finished, revealed: 0 }, 1)).toBe(0);
+    expect(revealedCount({ ...finished, revealed: 1 }, 1)).toBe(1);
+    expect(revealedCount({ ...finished, revealed: 0 }, 0)).toBe(0);
+    expect(standings(withRanks([team("solo", 3, 0)])).map((t) => t.rank)).toEqual([1]);
   });
 
   it("treats a retried endGame as already applied", async () => {

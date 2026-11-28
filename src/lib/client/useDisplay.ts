@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { revealedCount } from "../shared/ranking";
 import { resolveEntrance, type DisplayPayload, type EntranceId } from "../shared/types";
 
 export type DisplayConnection = "connecting" | "ok" | "lost" | "invalid";
@@ -24,9 +25,9 @@ export type DisplayState = {
   /** The `rev` at which `entrances` was last set. */
   entranceRev: number;
   /**
-   * The `rev` at which the winner reveal should play: the moment the operator
-   * finishes, or replays the result. Zero on a plain load, so a reload shows the
-   * result without replaying the celebration.
+   * The `rev` at which the winner reveal should play: the moment the host
+   * reveals the last team, or replays the result. Zero on a plain load, so a
+   * reload shows the result without replaying the celebration.
    */
   revealRev: number;
 };
@@ -143,12 +144,20 @@ export function useDisplay(token: string) {
               .filter((t) => everyone || !known.has(t.id))
               .map((t, i) => ({ teamId: t.id, effect: resolveEntrance(t.entrance, t.id), delayMs: i * ENTRANCE_STAGGER_MS }));
           }
-          // The winner reveal: this scoreboard just finished, or the operator replayed it.
+          // The winner reveal: the host just revealed the last team, or replayed the result.
+          // While places are still being counted up there is no winner on screen yet.
           let reveal = false;
-          if (prev?.state === "game" && fresh && body.payload.state === "game" && body.payload.game.status === "finished") {
+          const allOut = (p: Extract<DisplayPayload, { state: "game" }>) => revealedCount(p.game, p.teams.length) >= p.teams.length;
+          if (
+            prev?.state === "game" &&
+            fresh &&
+            body.payload.state === "game" &&
+            body.payload.game.status === "finished" &&
+            allOut(body.payload)
+          ) {
             const next = body.payload;
             const sameGame = prev.game.id === next.game.id;
-            reveal = (sameGame && prev.game.status === "live") || (sameGame && next.game.introSeq > prev.game.introSeq) || !sameGame;
+            reveal = !sameGame || prev.game.status === "live" || !allOut(prev) || next.game.introSeq > prev.game.introSeq;
             // A different, older result put back on screen counts too; a different game
             // appearing because the display just connected does not (prev would be null).
           }

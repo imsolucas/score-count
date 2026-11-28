@@ -33,6 +33,21 @@ export function computeResult<T extends Rankable>(teams: T[], winRule: "highest"
   return { kind: top.length === 1 ? "winner" : "draw", teamIds: top };
 }
 
+/** Final standings, first place first. Teams level on points keep their board order. */
+export function standings<T extends { rank: number; position: number }>(teams: T[]): T[] {
+  return [...teams].sort((a, b) => a.rank - b.rank || a.position - b.position);
+}
+
+/**
+ * How many teams of a result are on show. The host reveals a finished
+ * scoreboard one team at a time, from last place up to the winner; anything
+ * that is not being stepped through counts as fully revealed.
+ */
+export function revealedCount(game: { status: "live" | "finished"; revealed: number | null }, teamCount: number): number {
+  if (game.status !== "finished" || game.revealed === null) return teamCount;
+  return Math.max(0, Math.min(game.revealed, teamCount));
+}
+
 /**
  * A leader exists only when exactly one team holds rank 1 and at least one
  * score differs (so a fresh 0–0 game highlights nobody).

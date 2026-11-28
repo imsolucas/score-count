@@ -375,7 +375,50 @@ test("state survives a browser refresh on every device", async () => {
 test("finishing shows the winner and saves it to history", async () => {
   await op.getByRole("button", { name: "Finish" }).click();
   await op.getByRole("button", { name: "Finish and save" }).click();
+
+  // Nothing is given away yet: the host reveals the places one by one, last place first.
+  const next = op.getByRole("button", { name: "Next" });
+  const shownOnLaptop = op.getByTestId("reveal-row");
+  const shownOnTv = tv.getByTestId("countdown-row");
+  const total = (await (await operatorCtx.request.get("/api/games/live")).json()).lastFinished.teams.length;
+  expect(total).toBeGreaterThan(2);
+  await expect(next).toBeVisible();
+  await expect(shownOnLaptop).toHaveCount(0);
+  await expect(op.getByTestId("last-result-winner")).toHaveCount(0);
+  await expect(op.getByTestId("last-result")).not.toContainText("Blue Bears");
+  await expect(tv.getByTestId("display-countdown")).toBeVisible();
+  await expect(tv.getByTestId("countdown-hidden")).toHaveCount(total);
+  await expect(tv.getByTestId("display-countdown")).not.toContainText("Blue Bears");
+
+  // Each press shows one more team, with its place and score, and keeps the earlier ones.
+  const seen: string[] = [];
+  for (let step = 1; step < total; step++) {
+    await next.click();
+    await expect(shownOnLaptop).toHaveCount(step);
+    await expect(shownOnTv).toHaveCount(step);
+    const newest = shownOnLaptop.first();
+    const name = await newest.getAttribute("data-team");
+    expect(name).not.toBe("Blue Bears");
+    expect(seen).not.toContain(name);
+    await expect(newest).toContainText(/\d(st|nd|rd|th)/);
+    for (const earlier of seen) await expect(tv.locator(`[data-testid="countdown-row"][data-team="${earlier}"]`)).toBeVisible();
+    await expect(tv.locator(`[data-testid="countdown-row"][data-team="${name}"]`)).toBeVisible();
+    await expect(tv.getByTestId("display")).toHaveAttribute("data-sound", new RegExp(`^place:${step}#`));
+    seen.push(name!);
+  }
+  // A reload in the middle keeps the reveal where it was, on both screens.
+  await op.reload();
+  await expect(shownOnLaptop).toHaveCount(total - 1);
+  await tv.reload();
+  await expect(shownOnTv).toHaveCount(total - 1);
+  await expect(tv.getByTestId("countdown-hidden")).toHaveCount(1);
+  await tv.getByTestId("enable-sound").click({ timeout: 3000 }).catch(() => {});
+
+  // The last press is the winner: Next goes away and the full result is back.
+  await next.click();
   await expect(op.getByTestId("last-result-winner")).toHaveText("Blue Bears");
+  await expect(next).toHaveCount(0);
+  await expect(op.getByRole("button", { name: "Reveal all" })).toHaveCount(0);
   // The big screen builds up with a drum roll before showing the winner.
   await expect(tv.getByTestId("winner-tease")).toBeVisible();
   await expect(tv.getByTestId("winner-tease")).toHaveCount(0, { timeout: 5000 });
@@ -429,6 +472,13 @@ test("a new scoreboard brings every team onto the screen and leaves history unto
   await expect(tvScore("Team 3")).toHaveAttribute("data-value", "10");
   await op.getByRole("button", { name: "Finish" }).click();
   await op.getByRole("button", { name: "Finish and save" }).click();
+  // Two teams share first place and two share third. "Reveal all" skips the countdown.
+  await op.getByRole("button", { name: "Next" }).click();
+  await expect(op.getByTestId("reveal-row")).toHaveCount(1);
+  await expect(op.getByTestId("reveal-row").first()).toContainText("3rd");
+  await op.getByRole("button", { name: "Reveal all" }).click();
+  // (The home page kept in the background still holds the previous result.)
+  await expect(op.getByTestId("last-result-winner").filter({ visible: true })).toHaveText("Team 1 & Team 3");
   await expect(tv.getByTestId("display-results")).toContainText("draw", { ignoreCase: true });
 
   // The setup page was kept in the background; it must be usable again.

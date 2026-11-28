@@ -20,7 +20,7 @@ import {
 import { signed } from "@/lib/client/api";
 import { useLiveGame } from "@/lib/client/useLiveGame";
 import { leaderId, placesMeaningful } from "@/lib/shared/ranking";
-import type { OperatorSnapshot } from "@/lib/shared/types";
+import type { Command, OperatorSnapshot } from "@/lib/shared/types";
 import { LastResult } from "@/components/LastResult";
 import { OperatorShell } from "@/components/OperatorShell";
 import { TimerClock } from "@/components/TimerClock";
@@ -30,10 +30,10 @@ import { TeamCard } from "./TeamCard";
 
 type Modal = null | "teams" | "settings" | "connect" | "timer" | "reset" | "end";
 
-function Finished({ live, onReplay }: { live: OperatorSnapshot; onReplay: () => void }) {
+function Finished({ live, send }: { live: OperatorSnapshot; send: (command: Command) => void }) {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 px-4 py-10">
-      <LastResult result={live} heading="Final result" onReplay={onReplay} />
+      <LastResult result={live} heading="Final result" onCommand={send} />
       <Link href="/" className="self-center text-sm font-bold text-muted underline-offset-2 hover:underline">
         Back to home
       </Link>
@@ -89,7 +89,7 @@ function ControlPanel() {
       </div>
     );
   }
-  if (live.game.status === "finished") return <Finished live={live} onReplay={() => send({ type: "playIntro" })} />;
+  if (live.game.status === "finished") return <Finished live={live} send={send} />;
 
   const { game, teams } = live;
   const leader = game.settings.showLeader ? leaderId(teams, game.settings.winRule) : null;
@@ -243,7 +243,7 @@ function ControlPanel() {
       <ConfirmDialog
         open={modal === "end"}
         title="Finish this scoreboard?"
-        message="The final scores and rankings are saved to history and the big screen shows the winner. A finished scoreboard can no longer be changed."
+        message="The final scores and rankings are saved to history. You then reveal the places one by one, from last to first, here and on the big screen. A finished scoreboard can no longer be changed."
         confirmLabel="Finish and save"
         onConfirm={() => send({ type: "endGame" })}
         onClose={() => setModal(null)}

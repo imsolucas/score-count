@@ -49,6 +49,7 @@ type GameRow = {
   round_name?: string | null;
   display_view: DisplayView;
   intro_seq: number;
+  revealed: number | null;
 };
 
 type TeamRow = {
@@ -103,6 +104,7 @@ function toGameView(g: GameRow): GameView {
     endedAt: g.ended_at ? ms(g.ended_at) : null,
     displayView: g.display_view,
     introSeq: g.intro_seq,
+    revealed: g.revealed,
   };
 }
 
@@ -446,6 +448,12 @@ async function apply(ctx: Ctx, cmd: Command): Promise<void> {
       game.timer = { ...t, running: false, startedAt: null, elapsedMs: 0 };
       return;
     }
+    case "reveal": {
+      const total = (await activeTeams(q, game.id)).length;
+      // Forward only, so a repeated or late click never hides a team again.
+      game.revealed = Math.max(game.revealed ?? total, Math.min(cmd.count, total));
+      return;
+    }
     case "endGame": {
       const teams = await activeTeams(q, game.id);
       const ranks = rankTeams(teams, settings.winRule);
@@ -457,6 +465,8 @@ async function apply(ctx: Ctx, cmd: Command): Promise<void> {
         game.timer = { ...game.timer, running: false, startedAt: null, elapsedMs: timerElapsed(game.timer, Date.now()) };
       }
       game.status = "finished";
+      // Nothing is on show yet: the host reveals the places one by one.
+      game.revealed = 0;
       await q.query("update rounds set ended_at = now() where game_id = $1 and number = $2", [
         game.id,
         game.current_round,
@@ -488,11 +498,14 @@ export async function executeCommand(
     if (fresh.rows.length > 0) {
       // Finished games are immutable. (A retried command that already ended the
       // game falls through the idempotency check above instead.)
-      // Finished scoreboards are immutable. The one exception is replaying the
-      // winner reveal on the big screen, which changes no scores.
-      const replay = game.status === "finished" && command.type === "playIntro";
+      // The exceptions change no scores: revealing the result step by step, and
+      // replaying the winner reveal on the big screen.
+      const replay = game.status === "finished" && (command.type === "playIntro" || command.type === "reveal");
       if (game.status !== "live" && !replay) {
         throw new AppError(409, "This scoreboard has finished and can no longer be changed.", "finished");
+      }
+      if (command.type === "reveal" && !replay) {
+        throw new AppError(409, "Finish the scoreboard before revealing the results.", "not_finished");
       }
       if (replay) {
         // Put this result back on the big screen, even if it finished a while ago.
@@ -508,8 +521,9 @@ export async function executeCommand(
       await q.query(
         `update games set name = $2, status = $3, settings = $4::jsonb, version = version + 1, event_seq = $5,
            current_round = $6, timer = $7::jsonb, result = $8::jsonb,
-           display_view = $9, intro_seq = $10,
-           ended_at = case when $3 = 'finished' then now() else null end
+           display_view = $9, intro_seq = $10, revealed = $11,
+           -- Revealing or replaying a result later must not move its finish time.
+           ended_at = case when $3 = 'finished' then coalesce(ended_at, now()) else null end
          where id = $1`,
         [
           gameId,
@@ -522,6 +536,7 @@ export async function executeCommand(
           game.result ? JSON.stringify(game.result) : null,
           game.display_view,
           game.intro_seq,
+          game.revealed,
         ],
       );
     }

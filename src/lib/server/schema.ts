@@ -87,4 +87,8 @@ export const MIGRATIONS: string[][] = [
     `alter table games add column display_view text not null default 'board'`,
     `alter table games add column intro_seq int not null default 0`,
   ],
+  // How many teams of a finished scoreboard the host has revealed so far, last
+  // place first. Null means there is nothing to step through (a live game, or a
+  // result from before this existed), so everything shows.
+  [`alter table games add column revealed int`],
 ];

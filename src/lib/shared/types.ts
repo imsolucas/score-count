@@ -151,6 +151,11 @@ export const commandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("timerPause") }),
   z.object({ type: z.literal("timerReset") }),
   z.object({ type: z.literal("endGame") }),
+  /**
+   * On a finished scoreboard: show the results up to this many teams, counted
+   * from last place. It only ever moves forward, so a repeated click is harmless.
+   */
+  z.object({ type: z.literal("reveal"), count: z.number().int().min(1).max(LIMITS.maxTeams) }),
 ]);
 export type Command = z.infer<typeof commandSchema>;
 
@@ -216,6 +221,12 @@ export type GameView = {
   displayView: DisplayView;
   /** Goes up each time the operator replays the team entrances. */
   introSeq: number;
+  /**
+   * Finished scoreboards only: how many teams the host has revealed so far,
+   * from last place up. Null when there is nothing to step through, so
+   * everything shows. Read it through `revealedCount`.
+   */
+  revealed: number | null;
 };
 
 /** State sent to both the operator panel and the audience display. */

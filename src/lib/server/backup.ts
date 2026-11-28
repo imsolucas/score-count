@@ -32,6 +32,8 @@ const gameBackupSchema = z.object({
   result: resultSchema.nullable(),
   startedAt: iso,
   endedAt: iso.nullable(),
+  /** How far the host got in revealing the result. Absent in older backups: everything shows. */
+  revealed: z.number().int().min(0).nullable().optional(),
   teams: z.array(
     z.object({
       id: uuid,
@@ -107,6 +109,7 @@ export async function exportBackup(db: Db): Promise<Backup> {
       result: g.result,
       startedAt: d(g.started_at)!,
       endedAt: d(g.ended_at),
+      revealed: g.revealed,
       teams: teams
         .filter((t) => t.game_id === g.id)
         .map((t) => ({
@@ -211,8 +214,8 @@ export async function importBackup(db: Db, raw: unknown, opts: { restoreDefaults
         gameResult = computeResult(active.length ? active : g.teams, g.settings.winRule);
       }
       await q.query(
-        `insert into games (id, name, status, settings, version, event_seq, current_round, timer, result, started_at, ended_at)
-         values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11)`,
+        `insert into games (id, name, status, settings, version, event_seq, current_round, timer, result, started_at, ended_at, revealed)
+         values ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::jsonb, $9::jsonb, $10, $11, $12)`,
         [
           g.id,
           g.name,
@@ -225,6 +228,8 @@ export async function importBackup(db: Db, raw: unknown, opts: { restoreDefaults
           gameResult == null ? null : JSON.stringify(gameResult),
           g.startedAt,
           g.endedAt ?? (status === "finished" ? new Date(lastActivity).toISOString() : null),
+          // A game that was live in the backup has no reveal to resume.
+          g.status === "finished" ? (g.revealed ?? null) : null,
         ],
       );
       for (const t of g.teams) {

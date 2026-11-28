@@ -51,9 +51,10 @@ A helper who scanned the remote QR code sees the teams on their phone and can ad
 ## Finish
 
 1. Press **Finish**, then **Finish and save**.
-2. The TV shows the winner. The result is saved to **History**.
-3. To go again, press **New scoreboard**. Old ones are never deleted.
-4. When the event is over, close the scoreboard page on the TV.
+2. The result is saved to **History**, and nothing is given away yet. Press **Next** to reveal one team at a time, from last place up to first. Each press shows that team's place, name and score on your screen and on the TV, and the teams already revealed stay up.
+3. The last press reveals the winner: the TV plays the drum roll and shows the full result. **Reveal all** skips straight to that.
+4. To go again, press **New scoreboard**. Old ones are never deleted.
+5. When the event is over, close the scoreboard page on the TV.
 
 ## Afterwards
 

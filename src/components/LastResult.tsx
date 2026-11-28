@@ -2,39 +2,55 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Crown, MonitorPlay, Plus, ScrollText } from "lucide-react";
+import { ChevronRight, ChevronsRight, Crown, MonitorPlay, Plus, ScrollText } from "lucide-react";
 import { api, formatDateTime, ordinal } from "@/lib/client/api";
-import type { OperatorSnapshot } from "@/lib/shared/types";
+import { revealedCount, standings } from "@/lib/shared/ranking";
+import type { Command, OperatorSnapshot } from "@/lib/shared/types";
 import { Button, TeamDot } from "./ui";
 
 /**
- * The winner and final places of a finished scoreboard, with a button that
+ * The result of a finished scoreboard.
+ *
+ * Until the host has stepped through it, this is the reveal: each press of
+ * Next shows one more team here and on the big screen, from last place up to
+ * the winner. After that it is the winner and final places, with a button that
  * replays the winner reveal (drum roll, fanfare, confetti) on the big screen.
  */
 export function LastResult({
   result,
   heading = "Last result",
-  onReplay,
+  onCommand,
 }: {
   result: OperatorSnapshot;
   heading?: string;
-  /** Replays the reveal. Defaults to sending the command straight to the server. */
-  onReplay?: () => void | Promise<void>;
+  /** Sends a command for this scoreboard. Defaults to posting it straight to the server. */
+  onCommand?: (command: Command) => void | Promise<void>;
 }) {
   const [replayed, setReplayed] = useState<"idle" | "sent" | "failed">("idle");
-  const { game, teams } = result;
+  const [failed, setFailed] = useState(false);
+  // Without a caller keeping state in step, the server's answer is shown until the next refresh catches up.
+  const [answer, setAnswer] = useState<OperatorSnapshot | null>(null);
+  const shown = answer && answer.game.id === result.game.id && answer.game.version > result.game.version ? answer : result;
+  const { game, teams } = shown;
   const winners = teams.filter((t) => game.result?.teamIds.includes(t.id));
   const draw = game.result?.kind === "draw";
-  const ranked = [...teams].sort((a, b) => a.rank - b.rank || a.position - b.position);
+  const ranked = standings(teams);
+  const revealed = revealedCount(game, teams.length);
+  const left = teams.length - revealed;
+
+  const send = async (command: Command) => {
+    if (onCommand) return onCommand(command);
+    setAnswer(
+      await api<OperatorSnapshot>(`/api/games/${game.id}/commands`, {
+        method: "POST",
+        body: { commandId: crypto.randomUUID(), command },
+      }),
+    );
+  };
 
   const replay = async () => {
     try {
-      if (onReplay) await onReplay();
-      else
-        await api(`/api/games/${game.id}/commands`, {
-          method: "POST",
-          body: { commandId: crypto.randomUUID(), command: { type: "playIntro" } },
-        });
+      await send({ type: "playIntro" });
       setReplayed("sent");
       setTimeout(() => setReplayed("idle"), 4000);
     } catch {
@@ -42,15 +58,80 @@ export function LastResult({
     }
   };
 
+  /** Shows the results up to `count` teams. Asking for the same count twice changes nothing. */
+  const reveal = async (count: number) => {
+    try {
+      setFailed(false);
+      await send({ type: "reveal", count });
+    } catch {
+      setFailed(true);
+    }
+  };
+
+  const header = (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b-[3px] border-ink bg-accent px-5 py-3">
+      <h2 className="font-display text-2xl uppercase leading-none">{heading}</h2>
+      <span className="text-sm font-bold text-ink/70">
+        {game.name}
+        {game.endedAt ? ` · ${formatDateTime(game.endedAt)}` : ""}
+      </span>
+    </div>
+  );
+
+  if (left > 0) {
+    // Best place on top, so each newly revealed team lands above the ones before it.
+    const out = ranked.slice(left);
+    return (
+      <section data-testid="last-result" data-revealing="" className="overflow-hidden rounded-2xl border-[3px] border-ink bg-panel shadow-pop-md">
+        {header}
+        <div className="flex flex-col gap-3 p-5">
+          <p role="status" data-testid="reveal-progress" className="text-xs font-extrabold uppercase tracking-widest text-muted">
+            {revealed === 0 ? "Ready to reveal" : `${revealed} of ${teams.length} revealed`} ·{" "}
+            {left === 1 ? (teams.length === 1 ? "the result is next" : "first place is next") : `${left} to go`}
+          </p>
+          <ol className="flex flex-col gap-1.5" data-testid="reveal-list">
+            <li
+              aria-hidden
+              className="flex items-center gap-3 rounded-lg border-2 border-dashed border-ink bg-cloud px-3 py-2.5 text-sm font-extrabold text-muted"
+            >
+              <span className="w-10 shrink-0 font-display text-2xl leading-none">?</span>
+              <span className="min-w-0 flex-1 truncate">{left === 1 ? "Still hidden" : `${left} teams still hidden`}</span>
+            </li>
+            {out.map((t, i) => (
+              <li
+                key={t.id}
+                data-testid="reveal-row"
+                data-team={t.name}
+                className={`flex items-center gap-3 rounded-lg border-2 border-ink px-3 py-2.5 text-sm font-extrabold ${i === 0 ? "bg-accent" : "bg-bg"}`}
+              >
+                <span className="w-10 shrink-0 pt-0.5 font-display text-2xl leading-none">{ordinal(t.rank)}</span>
+                <TeamDot color={t.color} />
+                <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                <span className="pt-0.5 font-display text-2xl leading-none tabular-nums">{t.score}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-t-[3px] border-ink bg-bg px-5 py-3">
+          <Button variant="primary" size="lg" className="flex-1 sm:flex-none" onClick={() => reveal(revealed + 1)}>
+            Next <ChevronRight size={18} />
+          </Button>
+          <Button onClick={() => reveal(teams.length)} title="Skip the countdown and show the full result">
+            <ChevronsRight size={16} /> Reveal all
+          </Button>
+          {failed && (
+            <span role="alert" className="text-sm font-bold text-bad">
+              Could not reveal the next team. Try again.
+            </span>
+          )}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section data-testid="last-result" className="overflow-hidden rounded-2xl border-[3px] border-ink bg-panel shadow-pop-md">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b-[3px] border-ink bg-accent px-5 py-3">
-        <h2 className="font-display text-2xl uppercase leading-none">{heading}</h2>
-        <span className="text-sm font-bold text-ink/70">
-          {game.name}
-          {game.endedAt ? ` · ${formatDateTime(game.endedAt)}` : ""}
-        </span>
-      </div>
+      {header}
 
       <div className="flex flex-col gap-5 p-5 sm:flex-row sm:items-center">
         <div className="flex min-w-0 flex-1 items-center gap-4">

@@ -6,13 +6,13 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Crown, Maximize, Timer, Volume2, WifiOff } from "lucide-react";
 import { ordinal } from "@/lib/client/api";
 import { useDisplay, type Entrance } from "@/lib/client/useDisplay";
-import { formatClock, leaderId, placesMeaningful } from "@/lib/shared/ranking";
+import { formatClock, leaderId, placesMeaningful, revealedCount, standings } from "@/lib/shared/ranking";
 import type { Snapshot, TeamView, TimerState } from "@/lib/shared/types";
 import { actionFor, Burst, ComicCrown, ComicGround, onTeam } from "@/components/comic";
 import { Confetti } from "@/components/Confetti";
 import { SlotNumber } from "@/components/SlotNumber";
 import { useTimerMs } from "@/components/TimerClock";
-import { onSoundState, playBackToBoard, playEntrance, playLeaderboardReveal, playNewLeader, playOvertake, playScoreDown, playScoreUp, playWinner, rollMs, soundReady, unlockSound } from "@/lib/client/sound";
+import { onSoundState, playBackToBoard, playEntrance, playLeaderboardReveal, playNewLeader, playOvertake, playPlaceReveal, playScoreDown, playScoreUp, playWinner, rollMs, soundReady, unlockSound } from "@/lib/client/sound";
 
 type Chip = { key: number; teamId: string; delta: number };
 
@@ -443,6 +443,78 @@ function Board({
   );
 }
 
+/**
+ * The final result while the host is still stepping through it: every place has
+ * a slot, and the slots fill from last place upward, one per press of Next.
+ * First place never lands here; revealing it is the winner screen.
+ */
+function Countdown({ snap, animate, revealed, clockOffset }: { snap: Snapshot; animate: boolean; revealed: number; clockOffset: number }) {
+  const { teams } = snap;
+  const ranked = standings(teams);
+  const hidden = ranked.length - revealed;
+  const cols = ranked.length > 8 ? 2 : 1;
+  const rows = Math.ceil(ranked.length / cols);
+  const scores = ranked.map((t) => t.score);
+  const lo = Math.min(...scores, 0);
+  const span = Math.max(...scores, 0) - lo || 1;
+  const tight = rows > 10;
+  const places = placesMeaningful(teams);
+
+  return (
+    <div className="flex h-full flex-col" style={{ padding: "2.4vmin", gap: "2vmin" }} data-testid="display-countdown" data-revealed={revealed}>
+      <Header snap={snap} clockOffset={clockOffset} label={revealed === 0 ? "The results are in…" : "Final result"} />
+      <ol
+        className="grid min-h-0 flex-1"
+        style={{
+          gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+          gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+          gridAutoFlow: "column",
+          gap: tight ? "0.9vmin 2.4vmin" : "1.5vmin 2.8vmin",
+          paddingRight: "1vmin",
+          paddingBottom: "1vmin",
+        }}
+      >
+        {ranked.map((t, i) => {
+          if (i < hidden) {
+            return (
+              <li key={`slot-${i}`} aria-label="Not revealed yet" data-testid="countdown-hidden" className={`sc-row is-hidden ${tight ? "is-tight" : ""}`}>
+                <span className="sc-row-rank">?</span>
+                <span className="sc-row-name">? ? ?</span>
+              </li>
+            );
+          }
+          const on = onTeam(t.color);
+          return (
+            <motion.li
+              key={t.id}
+              // The newly revealed team slams into its slot; a reload shows it already there.
+              initial={animate ? { opacity: 0, x: "40vw", scale: 1.15, rotate: 2 } : false}
+              animate={{ opacity: 1, x: 0, scale: 1, rotate: 0 }}
+              transition={{ delay: animate ? 0.25 : 0, type: "spring", stiffness: 420, damping: 22 }}
+              data-testid="countdown-row"
+              data-team={t.name}
+              data-dark={on.dark ? "" : undefined}
+              className={`sc-row ${tight ? "is-tight" : ""}`}
+              style={{ "--team": t.color, "--on-team": on.color } as CSSProperties}
+            >
+              <span aria-hidden className="sc-row-bar" style={{ "--p": Math.max(0.015, (t.score - lo) / span) } as CSSProperties} />
+              <span className="sc-row-rank">{places ? t.rank : "–"}</span>
+              {t.logoV && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={`/api/logo/${t.id}?v=${t.logoV}`} alt="" className="sc-row-logo" />
+              )}
+              <span className="sc-row-name">{t.name}</span>
+              <span className="relative shrink-0 font-score" style={{ fontSize: "min(74cqh, 9cqw)", padding: "0 3cqw 0 2cqw" }}>
+                {String(t.score).replace("-", "−")}
+              </span>
+            </motion.li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
 /** When the winner appears, in step with the drum roll and cymbal of the winner sound. */
 const REVEAL_HIT_MS = 1250;
 
@@ -644,24 +716,33 @@ export function DisplayClient() {
   }, []);
 
   // Play for live changes only: never on first load, a reload or catching up after a dropout.
-  const heard = useRef<{ gameId: string | null; status: string | null; leader: string | null; view: string | null; order: string }>({
+  const heard = useRef<{ gameId: string | null; status: string | null; leader: string | null; view: string | null; order: string; revealed: number }>({
     gameId: null,
     status: null,
     leader: null,
     view: null,
     order: "",
+    revealed: 0,
   });
   useEffect(() => {
     if (!game) return;
     const before = heard.current;
     const leaderNow = game.game.settings.showLeader ? leaderId(game.teams, game.game.settings.winRule) : null;
     const orderNow = [...game.teams].sort((a, b) => a.rank - b.rank || a.position - b.position).map((t) => t.id).join(",");
-    heard.current = { gameId: game.game.id, status: game.game.status, leader: leaderNow, view: game.game.displayView, order: orderNow };
+    const revealedNow = revealedCount(game.game, game.teams.length);
+    heard.current = { gameId: game.game.id, status: game.game.status, leader: leaderNow, view: game.game.displayView, order: orderNow, revealed: revealedNow };
     if (!soundOn || !live || before.gameId !== game.game.id) return;
     const mark = (what: string) => {
       if (mainRef.current) mainRef.current.dataset.sound = `${what}#${rev}`;
     };
-    if (game.game.status === "finished") return; // the winner reveal has its own sound
+    if (game.game.status === "finished") {
+      // Each place the host reveals lands with a thump; the last one is the winner reveal, with its own sound.
+      if (before.status === "finished" && revealedNow > before.revealed && revealedNow < game.teams.length) {
+        playPlaceReveal((revealedNow - 1) / Math.max(1, game.teams.length - 2));
+        mark(`place:${revealedNow}`);
+      }
+      return;
+    }
     const view = game.game.displayView;
     if (before.view && before.view !== view) {
       if (view === "leaderboard") {
@@ -699,7 +780,7 @@ export function DisplayClient() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per accepted update
   }, [rev]);
 
-  // The winner reveal: the operator just finished, or replayed the result.
+  // The winner reveal: the host just revealed the last team, or replayed the result.
   useEffect(() => {
     if (revealRev === 0 || !soundOn || !game) return;
     playWinner(game.game.result?.kind === "draw");
@@ -763,6 +844,8 @@ export function DisplayClient() {
     body = <Centered title="Score Count" text={connection === "lost" ? "Trying to connect…" : "Connecting…"} />;
   } else if (!game) {
     body = <Centered title="Score Count" text="Waiting for the next game to start" />;
+  } else if (game.game.status === "finished" && revealedCount(game.game, game.teams.length) < game.teams.length) {
+    body = <Countdown snap={game} animate={animate} revealed={revealedCount(game.game, game.teams.length)} clockOffset={clockOffset} />;
   } else if (game.game.status === "finished") {
     body = <Results key={`result-${revealRev}`} snap={game} celebrate={animations && revealRev > 0} />;
   } else {
